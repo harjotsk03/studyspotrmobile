@@ -1,4 +1,5 @@
 import { setAudioModeAsync } from "expo-audio";
+import { friendlyError } from "../utils/friendlyError";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -420,7 +421,9 @@ export default function UserPostsFeedScreen() {
 
       {feedError ? (
         <View style={[styles.errorBanner, { bottom: 24 + insets.bottom }]}>
-          <Text style={styles.errorText}>{feedError}</Text>
+          <Text style={styles.errorText}>
+            {friendlyError(feedError).message}
+          </Text>
           <Pressable onPress={() => void loadInitial()}>
             <Text style={styles.errorRetry}>Retry</Text>
           </Pressable>

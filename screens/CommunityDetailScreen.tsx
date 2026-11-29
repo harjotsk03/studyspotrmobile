@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -37,6 +37,7 @@ import {
   Flag,
   Globe,
   Info,
+  Link2,
   Lock,
   LogOut,
   Pencil,
@@ -55,6 +56,14 @@ import { Colors } from "../constants/Colors";
 import { Fonts } from "../constants/Fonts";
 import { API_BASE_URL } from "../constants/Api";
 import { useAuth } from "../context/AuthContext";
+import {
+  DETAIL_FRESH_MS,
+  clearMemCache,
+  isCacheFresh,
+  patchMemCache,
+  readMemCache,
+  writeMemCache,
+} from "../utils/diskCache";
 import { useCommunityCache } from "../context/CommunityCacheContext";
 import { useCommunityMembershipVersion } from "../context/NotificationsContext";
 import {
@@ -146,6 +155,9 @@ export type CommunityStackParamList = {
       location?: string;
       is_online?: boolean;
       meeting_url?: string;
+      rsvp_mode?: "in_app" | "external" | "none" | null;
+      rsvp_url?: string | null;
+      rsvp_label?: string | null;
       community_id?: string;
       created_by?: string;
     };
@@ -161,6 +173,12 @@ export type CommunityStackParamList = {
     communityName: string;
     isAdmin: boolean;
     highlightUserId?: string;
+  };
+  CommunityLinks: {
+    communityId: string;
+    communityName: string;
+    avatarUrl?: string;
+    isAdmin: boolean;
   };
 };
 
@@ -302,11 +320,24 @@ export default function CommunityDetailScreen({ route }: Props) {
   const navigation =
     useNavigation<NativeStackNavigationProp<CommunityStackParamList>>();
   const insets = useSafeAreaInsets();
-  const { token } = useAuth();
+  const { token, profile } = useAuth();
   const { markCommunityRemoved } = useCommunityCache();
+  const cacheUserId = profile?.userProfile?.id;
+  const cacheName = `community:${initialCommunity.id}`;
 
-  const [community, setCommunity] = useState<CommunityData>(initialCommunity);
-  const [fetching, setFetching] = useState(true);
+  // Last full copy of this community seen this session (if any): paint it
+  // immediately and refresh quietly instead of showing a skeleton.
+  const cachedCommunity = useMemo(
+    () => readMemCache<CommunityData>(cacheUserId, cacheName),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const [community, setCommunity] = useState<CommunityData>(
+    cachedCommunity ? { ...initialCommunity, ...cachedCommunity } : initialCommunity,
+  );
+  const [fetching, setFetching] = useState(!cachedCommunity);
+  const networkLoadedRef = useRef(false);
+  const pendingFreshWriteRef = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
   const [joinLoading, setJoinLoading] = useState(false);
   const [cancelLoading, setCancelLoading] = useState(false);
@@ -339,6 +370,7 @@ export default function CommunityDetailScreen({ route }: Props) {
         );
         const json = await res.json();
         if (res.ok) {
+          networkLoadedRef.current = true;
           const raw = json.community ?? json;
           const membership = normalizeCommunityMembership(raw);
           setCommunity((prev) => ({
@@ -352,6 +384,7 @@ export default function CommunityDetailScreen({ route }: Props) {
             // Preserve member count if the API doesn't return one
             members: raw.members ?? raw.member_count ?? prev.members,
           }));
+          pendingFreshWriteRef.current = true;
         }
       } catch {
         // keep the navigation-param snapshot on network error
@@ -362,12 +395,33 @@ export default function CommunityDetailScreen({ route }: Props) {
     [communityId, token],
   );
 
-  const hasLoadedCommunityRef = useRef(false);
+  // Keep the session cache in step with what's on screen (incl. optimistic
+  // join/leave changes) once real data has arrived.
+  useEffect(() => {
+    if (!networkLoadedRef.current) return;
+    if (pendingFreshWriteRef.current) {
+      // Just fetched: store with a fresh clock.
+      pendingFreshWriteRef.current = false;
+      writeMemCache(cacheUserId, cacheName, community);
+    } else {
+      patchMemCache(cacheUserId, cacheName, community);
+    }
+  }, [community, cacheUserId, cacheName]);
+
+  const hasLoadedCommunityRef = useRef(Boolean(cachedCommunity));
   useFocusEffect(
     useCallback(() => {
+      // Recently fetched copy: nothing to do. Otherwise refetch, silently
+      // whenever there is already something on screen.
+      if (
+        hasLoadedCommunityRef.current &&
+        isCacheFresh(cacheUserId, cacheName, DETAIL_FRESH_MS)
+      ) {
+        return;
+      }
       void fetchCommunity({ silent: hasLoadedCommunityRef.current });
       hasLoadedCommunityRef.current = true;
-    }, [fetchCommunity]),
+    }, [fetchCommunity, cacheUserId, cacheName]),
   );
 
   const handleRefresh = useCallback(async () => {
@@ -677,6 +731,7 @@ export default function CommunityDetailScreen({ route }: Props) {
         // immediately when we navigate back rather than lingering until
         // the next fetch.
         markCommunityRemoved(community.id);
+        clearMemCache(cacheUserId, cacheName);
         const parentRouteNames =
           navigation.getParent()?.getState()?.routeNames ?? [];
         if (parentRouteNames.includes("CommunityList")) {
@@ -828,6 +883,21 @@ export default function CommunityDetailScreen({ route }: Props) {
                   icon={CalendarDays}
                   variant="subtle"
                   onPress={() => void handleOpenEvents()}
+                />
+              )}
+              {canViewPrivateCommunityActions && (
+                <ActionButton
+                  label="Links"
+                  icon={Link2}
+                  variant="subtle"
+                  onPress={() =>
+                    navigation.navigate("CommunityLinks", {
+                      communityId: community.id,
+                      communityName: community.name,
+                      avatarUrl: community.icon ?? community.avatar_url,
+                      isAdmin,
+                    })
+                  }
                 />
               )}
               <ActionButton

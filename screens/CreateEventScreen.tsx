@@ -48,8 +48,8 @@ import SmoothProgressBar from "../components/SmoothProgressBar";
 import type { CommunityStackParamList } from "./CommunityDetailScreen";
 import type { RootStackParamList } from "../types/navigation";
 
-const STEPS_CREATE = ["Basics", "Type", "When", "Where", "Community"] as const;
-const STEPS_EDIT = ["Basics", "Type", "When", "Where"] as const;
+const STEPS_CREATE = ["Basics", "Type", "When", "Where", "RSVP", "Community"] as const;
+const STEPS_EDIT = ["Basics", "Type", "When", "Where", "RSVP"] as const;
 
 const STEP_COPY: Record<(typeof STEPS_CREATE)[number], { title: string; subtitle: string }> = {
   Basics: {
@@ -67,6 +67,10 @@ const STEP_COPY: Record<(typeof STEPS_CREATE)[number], { title: string; subtitle
   Where: {
     title: "Where is it?",
     subtitle: "In person or online — people need a place to show up.",
+  },
+  RSVP: {
+    title: "How do people RSVP?",
+    subtitle: "Choose how guests let you know they're coming.",
   },
   Community: {
     title: "Link a community?",
@@ -169,6 +173,27 @@ function getDurationSummary(start: Date, end: Date) {
   const minutes = totalMinutes % 60;
   return `${days} days ${hours} hours ${minutes} mins`;
 }
+
+type RsvpMode = "in_app" | "external" | "none";
+
+const RSVP_OPTIONS: { mode: RsvpMode; title: string; description: string }[] = [
+  {
+    mode: "in_app",
+    title: "RSVP in the app",
+    description: "Guests tap Join Event and show up in the attendee list.",
+  },
+  {
+    mode: "external",
+    title: "Link to an external page",
+    description:
+      "Send guests to Eventbrite, a form or any page, with your own button label.",
+  },
+  {
+    mode: "none",
+    title: "No RSVP needed",
+    description: "Just show the details. Guests can show up.",
+  },
+];
 
 function SwitchRow({
   label,
@@ -321,6 +346,14 @@ export default function CreateEventScreen({ route }: Props) {
   const [isOnline, setIsOnline] = useState(Boolean(editEvent?.is_online));
   const [location, setLocation] = useState(editEvent?.location?.trim() ?? "");
   const [meetingUrl, setMeetingUrl] = useState(editEvent?.meeting_url?.trim() ?? "");
+  const [rsvpMode, setRsvpMode] = useState<RsvpMode>(
+    editEvent?.rsvp_mode === "external" || editEvent?.rsvp_mode === "none"
+      ? editEvent.rsvp_mode
+      : "in_app",
+  );
+  const [rsvpUrl, setRsvpUrl] = useState(editEvent?.rsvp_url?.trim() ?? "");
+  const [rsvpLabel, setRsvpLabel] = useState(editEvent?.rsvp_label?.trim() ?? "");
+  const [rsvpError, setRsvpError] = useState("");
   const [locationError, setLocationError] = useState("");
 
   const [loading, setLoading] = useState(false);
@@ -473,6 +506,20 @@ export default function CreateEventScreen({ route }: Props) {
       return true;
     }
     if (s === 4) {
+      if (rsvpMode === "external") {
+        if (!rsvpUrl.trim()) {
+          setRsvpError("Add the link people should use to RSVP.");
+          return false;
+        }
+        if (rsvpLabel.trim().length > 30) {
+          setRsvpError("Button label must be 30 characters or fewer.");
+          return false;
+        }
+      }
+      setRsvpError("");
+      return true;
+    }
+    if (s === 5) {
       if (linkToCommunity && !linkedCommunityId) {
         setCommunityError("Choose a community or turn linking off.");
         return false;
@@ -540,6 +587,9 @@ export default function CreateEventScreen({ route }: Props) {
       is_online: isOnline,
       location: isOnline ? undefined : location.trim(),
       meeting_url: isOnline ? meetingUrl.trim() : undefined,
+      rsvp_mode: rsvpMode,
+      rsvp_url: rsvpMode === "external" ? rsvpUrl.trim() : undefined,
+      rsvp_label: rsvpMode === "external" ? rsvpLabel.trim() || undefined : undefined,
     };
 
     setLoading(true);
@@ -865,6 +915,62 @@ export default function CreateEventScreen({ route }: Props) {
         )}
       </>
     );
+  } else if (step === 4) {
+    stepBody = (
+      <>
+        {RSVP_OPTIONS.map((opt) => {
+          const selected = rsvpMode === opt.mode;
+          return (
+            <Pressable
+              key={opt.mode}
+              onPress={() => {
+                setRsvpMode(opt.mode);
+                setRsvpError("");
+              }}
+              style={[styles.rsvpOption, selected && styles.rsvpOptionSelected]}
+              accessibilityRole="radio"
+              accessibilityState={{ selected }}
+            >
+              <View style={styles.rsvpTextWrap}>
+                <Text style={styles.rsvpTitle}>{opt.title}</Text>
+                <Text style={styles.rsvpDesc}>{opt.description}</Text>
+              </View>
+              <View style={[styles.radio, selected && styles.radioSelected]}>
+                {selected ? <View style={styles.radioDot} /> : null}
+              </View>
+            </Pressable>
+          );
+        })}
+
+        {rsvpMode === "external" ? (
+          <>
+            <Input
+              label="RSVP link"
+              placeholder="https://eventbrite.com/e/…"
+              value={rsvpUrl}
+              onChangeText={(t) => {
+                setRsvpUrl(t);
+                if (t.trim()) setRsvpError("");
+              }}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              icon={<LinkIcon size={18} color="#999" />}
+              containerStyle={styles.fieldGap}
+            />
+            <Input
+              label="Button label"
+              placeholder="e.g. Get tickets, Sign up, RSVP"
+              value={rsvpLabel}
+              onChangeText={setRsvpLabel}
+              maxLength={30}
+              containerStyle={styles.fieldGap}
+            />
+          </>
+        ) : null}
+        {rsvpError ? <Text style={styles.errorText}>{rsvpError}</Text> : null}
+      </>
+    );
   } else {
     stepBody = (
       <>
@@ -1078,6 +1184,50 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   fieldGap: { marginTop: 16 },
+  rsvpOption: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    padding: 16,
+    marginBottom: 10,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: "#E6E6E6",
+    backgroundColor: "#fff",
+  },
+  rsvpOptionSelected: {
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primary + "0D",
+  },
+  rsvpTextWrap: { flex: 1 },
+  rsvpTitle: {
+    fontFamily: Fonts.gabarito.semiBold,
+    fontSize: 16,
+    color: Colors.dark,
+  },
+  rsvpDesc: {
+    fontFamily: Fonts.instrument.regular,
+    fontSize: 13,
+    lineHeight: 18,
+    color: "#6B6B6B",
+    marginTop: 2,
+  },
+  radio: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    borderColor: "#C9C9C9",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  radioSelected: { borderColor: Colors.primary },
+  radioDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: Colors.primary,
+  },
   textArea: { minHeight: 90, alignItems: "flex-start" },
   chipsGrid: {
     flexDirection: "row",

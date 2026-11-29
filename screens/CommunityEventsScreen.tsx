@@ -29,6 +29,7 @@ import { Colors } from "../constants/Colors";
 import { Fonts } from "../constants/Fonts";
 import { API_BASE_URL } from "../constants/Api";
 import { useAuth } from "../context/AuthContext";
+import { readMemCache, writeMemCache } from "../utils/diskCache";
 import {
   fetchCommunityMembership,
   isCommunityAdminOrOwner,
@@ -296,11 +297,23 @@ export default function CommunityEventsScreen({ route }: Props) {
   const navigation =
     useNavigation<NativeStackNavigationProp<CommunityStackParamList>>();
   const insets = useSafeAreaInsets();
-  const { token } = useAuth();
+  const { token, profile } = useAuth();
+  const cacheUserId = profile?.userProfile?.id;
 
   const [filter, setFilter] = useState<EventFilter>("upcoming");
-  const [events, setEvents] = useState<CommunityEvent[]>([]);
-  const [loading, setLoading] = useState(true);
+  const eventsCacheName = (f: EventFilter) =>
+    `community-events:${communityId}:${f}`;
+  const seededEvents = useMemo(
+    () =>
+      communityId
+        ? readMemCache<CommunityEvent[]>(cacheUserId, eventsCacheName("upcoming"))
+        : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const eventsCountRef = useRef(seededEvents?.length ?? 0);
+  const [events, setEvents] = useState<CommunityEvent[]>(seededEvents ?? []);
+  const [loading, setLoading] = useState(!seededEvents);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [selectedEvent, setSelectedEvent] = useState<CommunityEvent | null>(
@@ -324,8 +337,18 @@ export default function CommunityEventsScreen({ route }: Props) {
         setEvents([]);
         return;
       }
+      // Paint the last copy of this list straight away (filter switches
+      // too) and refresh quietly; only block on a skeleton when empty-handed.
+      const cached = readMemCache<CommunityEvent[]>(
+        cacheUserId,
+        eventsCacheName(filter),
+      );
+      if (cached && !isRefresh) {
+        eventsCountRef.current = cached.length;
+        setEvents(cached);
+      }
       if (isRefresh) setRefreshing(true);
-      else setLoading(true);
+      else if (!cached) setLoading(true);
       setError("");
       try {
         const res = await fetch(
@@ -341,15 +364,21 @@ export default function CommunityEventsScreen({ route }: Props) {
         if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`);
         const list: CommunityEvent[] =
           filter === "upcoming" ? (json.upcoming ?? []) : (json.previous ?? []);
+        eventsCountRef.current = list.length;
         setEvents(list);
+        writeMemCache(cacheUserId, eventsCacheName(filter), list);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load events.");
+        if (eventsCountRef.current === 0) {
+          setError(
+            err instanceof Error ? err.message : "Failed to load events.",
+          );
+        }
       } finally {
         if (isRefresh) setRefreshing(false);
         else setLoading(false);
       }
     },
-    [communityId, filter, token],
+    [communityId, filter, token, cacheUserId],
   );
 
   const validateCommunityAccess = useCallback(

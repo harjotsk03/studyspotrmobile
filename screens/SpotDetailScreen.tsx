@@ -72,6 +72,13 @@ import Button from "../components/Button";
 import { Colors } from "../constants/Colors";
 import { Fonts } from "../constants/Fonts";
 import { useAuth } from "../context/AuthContext";
+import {
+  DETAIL_FRESH_MS,
+  isCacheFresh,
+  patchMemCache,
+  readMemCache,
+  writeMemCache,
+} from "../utils/diskCache";
 import type { StudySpot } from "../context/SpotsContext";
 import { useSpots } from "../context/SpotsContext";
 import {
@@ -368,8 +375,25 @@ export default function SpotDetailScreen({ route, navigation }: Props) {
   const user = profile?.userProfile;
 
   const spotId = route.params.spot.id;
-  const [spot, setSpot] = useState<StudySpot>(route.params.spot);
-  const [reviews, setReviews] = useState<SpotReview[]>([]);
+  const cacheUserId = user?.id;
+  const spotCacheName = `spot:${spotId}`;
+  const cachedSpot = useMemo(
+    () =>
+      readMemCache<{
+        spot: StudySpot;
+        reviews: SpotReview[];
+        saved: boolean;
+      }>(cacheUserId, spotCacheName),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const reviewsCountRef = useRef(cachedSpot?.reviews.length ?? 0);
+  const [spot, setSpot] = useState<StudySpot>(
+    cachedSpot ? { ...route.params.spot, ...cachedSpot.spot } : route.params.spot,
+  );
+  const [reviews, setReviews] = useState<SpotReview[]>(
+    cachedSpot?.reviews ?? [],
+  );
   const [reviewsLoading, setReviewsLoading] = useState(false);
   const [spotRefreshing, setSpotRefreshing] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
@@ -505,11 +529,12 @@ export default function SpotDetailScreen({ route, navigation }: Props) {
   }, []);
 
   useEffect(() => {
-    setSaved(false);
+    // Keep the cached "saved" flag when we have one; otherwise start unsaved.
+    setSaved(cachedSpot?.saved ?? false);
   }, [spotId]);
 
   const loadData = useCallback(async () => {
-    setReviewsLoading(true);
+    if (reviewsCountRef.current === 0) setReviewsLoading(true);
     try {
       const [fresh, list, savedStatus] = await Promise.all([
         fetchSpotById(spotId),
@@ -519,8 +544,10 @@ export default function SpotDetailScreen({ route, navigation }: Props) {
           : Promise.resolve(false),
       ]);
       if (fresh) setSpot(fresh);
+      reviewsCountRef.current = list.length;
       setReviews(list);
       if (!saveInFlight.current) setSaved(savedStatus);
+      pendingFreshWriteRef.current = true;
     } catch (e) {
       console.warn(e);
     } finally {
@@ -528,10 +555,27 @@ export default function SpotDetailScreen({ route, navigation }: Props) {
     }
   }, [spotId, token]);
 
+  // Session cache mirror: fresh network results reset the clock, local
+  // optimistic edits (save toggle, new review) only update the stored value.
+  const pendingFreshWriteRef = useRef(false);
+  useEffect(() => {
+    if (!cachedSpot && !pendingFreshWriteRef.current) return;
+    const value = { spot, reviews, saved };
+    if (pendingFreshWriteRef.current) {
+      pendingFreshWriteRef.current = false;
+      writeMemCache(cacheUserId, spotCacheName, value);
+    } else {
+      patchMemCache(cacheUserId, spotCacheName, value);
+    }
+  }, [spot, reviews, saved, cacheUserId, spotCacheName, cachedSpot]);
+
   useFocusEffect(
     useCallback(() => {
+      // Fetched a moment ago: skip. Otherwise refresh quietly in the
+      // background (reviews already on screen stay visible).
+      if (isCacheFresh(cacheUserId, spotCacheName, DETAIL_FRESH_MS)) return;
       void loadData();
-    }, [loadData]),
+    }, [loadData, cacheUserId, spotCacheName]),
   );
 
   const onRefresh = async () => {

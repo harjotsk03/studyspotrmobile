@@ -55,6 +55,7 @@ import { fetchSavedSpots } from "../utils/spotsApi";
 import type { SpotsStackParamList } from "../types/navigation";
 import Button from "../components/Button";
 import TopNav from "../components/TopNav";
+import ErrorState from "../components/ErrorState";
 import {
   Bookmark,
   Coffee,
@@ -1028,13 +1029,7 @@ export default function SpotsScreen() {
         />
       ) : spotsError ? (
         <View style={styles.centeredState}>
-          <Text style={styles.errorText}>{spotsError}</Text>
-          <Pressable
-            onPress={() => void refetchSpots()}
-            style={styles.retryButton}
-          >
-            <Text style={styles.retryButtonLabel}>Retry</Text>
-          </Pressable>
+          <ErrorState error={spotsError} onRetry={refetchSpots} />
         </View>
       ) : (
         // Both layers stay mounted (so MapView is never re-initialized).

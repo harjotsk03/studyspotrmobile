@@ -46,6 +46,13 @@ import { Fonts } from "../constants/Fonts";
 import type { StudySpot } from "../context/SpotsContext";
 import { useSpots } from "../context/SpotsContext";
 import { useAuth } from "../context/AuthContext";
+import {
+  DETAIL_FRESH_MS,
+  isCacheFresh,
+  patchMemCache,
+  readMemCache,
+  writeMemCache,
+} from "../utils/diskCache";
 import type { RootStackParamList } from "../types/navigation";
 import { getUserAvatarColor, getUserInitials } from "../utils/avatar";
 import { fetchFeedPostsByUser, type FeedPost } from "../utils/feedApi";
@@ -223,13 +230,51 @@ function PublicProfileLoadingSkeleton() {
 export default function PublicProfileScreen({ navigation, route }: Props) {
   const rootNavigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { token } = useAuth();
+  const { token, profile: authProfile } = useAuth();
   const { userId } = route.params;
   const { spots } = useSpots();
 
-  const [user, setUser] = useState<PublicUser | null>(null);
-  const [relationship, setRelationship] = useState<PublicRelationship>("none");
-  const [loading, setLoading] = useState(true);
+  // Session cache: revisiting a profile paints instantly, then refreshes
+  // quietly (no skeleton) when the copy is more than a few seconds old.
+  const cacheUserId = authProfile?.userProfile?.id;
+  const profileCacheName = `profile:${userId}`;
+  const postsCacheName = `profile-posts:${userId}`;
+  const reviewsCacheName = `profile-reviews:${userId}`;
+  const cachedProfile = useMemo(
+    () =>
+      readMemCache<{
+        user: PublicUser;
+        relationship: PublicRelationship;
+        isBlocked: boolean;
+      }>(cacheUserId, profileCacheName),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const cachedPosts = useMemo(
+    () =>
+      readMemCache<{ posts: FeedPost[]; cursor: string | null }>(
+        cacheUserId,
+        postsCacheName,
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const cachedReviews = useMemo(
+    () => readMemCache<SpotReview[]>(cacheUserId, reviewsCacheName),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const userRef = useRef<PublicUser | null>(cachedProfile?.user ?? null);
+  const publishedCountRef = useRef(cachedPosts?.posts.length ?? 0);
+  const reviewsCountRef = useRef(cachedReviews?.length ?? 0);
+
+  const [user, setUser] = useState<PublicUser | null>(
+    cachedProfile?.user ?? null,
+  );
+  const [relationship, setRelationship] = useState<PublicRelationship>(
+    cachedProfile?.relationship ?? "none",
+  );
+  const [loading, setLoading] = useState(!cachedProfile);
   const [refreshing, setRefreshing] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [messageLoading, setMessageLoading] = useState(false);
@@ -244,19 +289,25 @@ export default function PublicProfileScreen({ navigation, route }: Props) {
   const profileMenuWrapRef = useRef<View>(null);
   const [showBlockConfirm, setShowBlockConfirm] = useState(false);
   const [blockLoading, setBlockLoading] = useState(false);
-  const [isBlocked, setIsBlocked] = useState(false);
+  const [isBlocked, setIsBlocked] = useState(cachedProfile?.isBlocked ?? false);
   const [showReportModal, setShowReportModal] = useState(false);
 
   const [mainTab, setMainTab] = useState<PublicProfileMainTabKey>("posts");
   /** True while the tab pager is dragged sideways (locks vertical scroll). */
   const [pagerSwiping, setPagerSwiping] = useState(false);
 
-  const [publishedPosts, setPublishedPosts] = useState<FeedPost[]>([]);
-  const [publishedCursor, setPublishedCursor] = useState<string | null>(null);
+  const [publishedPosts, setPublishedPosts] = useState<FeedPost[]>(
+    cachedPosts?.posts ?? [],
+  );
+  const [publishedCursor, setPublishedCursor] = useState<string | null>(
+    cachedPosts?.cursor ?? null,
+  );
   const [publishedLoading, setPublishedLoading] = useState(false);
   const [publishedError, setPublishedError] = useState<string | null>(null);
 
-  const [reviewsList, setReviewsList] = useState<SpotReview[]>([]);
+  const [reviewsList, setReviewsList] = useState<SpotReview[]>(
+    cachedReviews ?? [],
+  );
   const [reviewsLoading, setReviewsLoading] = useState(false);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
 
@@ -346,7 +397,7 @@ export default function PublicProfileScreen({ navigation, route }: Props) {
     if (!token) return;
 
     if (isRefresh) setRefreshing(true);
-    else setLoading(true);
+    else if (!userRef.current) setLoading(true);
     setError("");
 
     try {
@@ -372,9 +423,11 @@ export default function PublicProfileScreen({ navigation, route }: Props) {
         throw new Error("Profile not found.");
       }
 
+      userRef.current = nextUser;
       setUser(nextUser);
       setRelationship(json?.relationship ?? "none");
       setAvatarLoadFailed(false);
+      let blockedNow = cachedProfile?.isBlocked ?? false;
 
       // Check block status
       const blockRes = await fetch(
@@ -384,17 +437,42 @@ export default function PublicProfileScreen({ navigation, route }: Props) {
       if (blockRes.ok) {
         const blockJson = await blockRes.json().catch(() => null);
         const blockedUsers: { id: string }[] = blockJson?.users ?? [];
-        setIsBlocked(blockedUsers.some((u) => u.id === userId));
+        blockedNow = blockedUsers.some((u) => u.id === userId);
+        setIsBlocked(blockedNow);
       }
+      writeMemCache(cacheUserId, profileCacheName, {
+        user: nextUser,
+        relationship: json?.relationship ?? "none",
+        isBlocked: blockedNow,
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load profile.");
+      // A quiet background refresh failing shouldn't blank a profile that
+      // is already on screen.
+      if (!userRef.current) {
+        setError(
+          err instanceof Error ? err.message : "Failed to load profile.",
+        );
+      }
     } finally {
       if (isRefresh) setRefreshing(false);
       else setLoading(false);
     }
   }
 
+  // Keep the cached copy in step with local actions (add friend, block...).
   useEffect(() => {
+    if (!userRef.current || !user) return;
+    patchMemCache(cacheUserId, profileCacheName, {
+      user,
+      relationship,
+      isBlocked,
+    });
+  }, [user, relationship, isBlocked, cacheUserId, profileCacheName]);
+
+  useEffect(() => {
+    if (cachedProfile && isCacheFresh(cacheUserId, profileCacheName, DETAIL_FRESH_MS)) {
+      return;
+    }
     void fetchProfile();
   }, [token, userId]);
 
@@ -617,19 +695,31 @@ export default function PublicProfileScreen({ navigation, route }: Props) {
     let cancelled = false;
 
     async function load() {
-      setPublishedLoading(true);
+      if (
+        publishedCountRef.current > 0 &&
+        isCacheFresh(cacheUserId, postsCacheName, DETAIL_FRESH_MS)
+      ) {
+        return;
+      }
+      if (publishedCountRef.current === 0) setPublishedLoading(true);
       setPublishedError(null);
       try {
         const page = await fetchFeedPostsByUser(authToken, userId, {
           limit: 20,
         });
         if (cancelled) return;
-        setPublishedPosts(
-          page.posts.map((p) => enrichPost(p)!).filter(Boolean),
-        );
+        const nextPosts = page.posts
+          .map((p) => enrichPost(p)!)
+          .filter(Boolean);
+        publishedCountRef.current = nextPosts.length;
+        setPublishedPosts(nextPosts);
         setPublishedCursor(page.next_cursor);
+        writeMemCache(cacheUserId, postsCacheName, {
+          posts: nextPosts,
+          cursor: page.next_cursor,
+        });
       } catch (e) {
-        if (!cancelled)
+        if (!cancelled && publishedCountRef.current === 0)
           setPublishedError(
             e instanceof Error ? e.message : "Could not load posts.",
           );
@@ -649,13 +739,23 @@ export default function PublicProfileScreen({ navigation, route }: Props) {
     if (!userId || mainTab !== "reviews" || loading) return;
     let cancelled = false;
     void (async () => {
-      setReviewsLoading(true);
+      if (
+        reviewsCountRef.current > 0 &&
+        isCacheFresh(cacheUserId, reviewsCacheName, DETAIL_FRESH_MS)
+      ) {
+        return;
+      }
+      if (reviewsCountRef.current === 0) setReviewsLoading(true);
       setReviewsError(null);
       try {
         const r = await fetchReviewsByUserId(userId, { token });
-        if (!cancelled) setReviewsList(r);
+        if (!cancelled) {
+          reviewsCountRef.current = r.length;
+          setReviewsList(r);
+          writeMemCache(cacheUserId, reviewsCacheName, r);
+        }
       } catch (e) {
-        if (!cancelled)
+        if (!cancelled && reviewsCountRef.current === 0)
           setReviewsError(
             e instanceof Error ? e.message : "Could not load reviews.",
           );

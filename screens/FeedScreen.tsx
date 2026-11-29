@@ -41,6 +41,10 @@ import type {
   RootStackParamList,
 } from "../types/navigation";
 import { fetchFeedFriends, type FeedPost } from "../utils/feedApi";
+import { friendlyError } from "../utils/friendlyError";
+import { isCacheFresh, readMemCache, writeDiskCache } from "../utils/diskCache";
+
+const FEED_CACHE_KEY = "feed-friends";
 
 type FeedTabNavigation = BottomTabNavigationProp<MainTabsParamList, "Feed">;
 
@@ -129,9 +133,22 @@ export default function FeedScreen() {
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const [commentsPostId, setCommentsPostId] = useState<string | null>(null);
 
-  const [posts, setPosts] = useState<FeedPost[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  // Seed from the in-memory cache (primed during the loading screen) so the
+  // first paint already has posts: no skeleton, no spinner.
+  const initialCache = useMemo(
+    () =>
+      readMemCache<{ posts: FeedPost[]; next_cursor: string | null }>(
+        profile?.userProfile?.id,
+        FEED_CACHE_KEY,
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const [posts, setPosts] = useState<FeedPost[]>(initialCache?.posts ?? []);
+  const [nextCursor, setNextCursor] = useState<string | null>(
+    initialCache?.next_cursor ?? null,
+  );
+  const [loading, setLoading] = useState(!initialCache?.posts?.length);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [feedError, setFeedError] = useState<string | null>(null);
@@ -179,6 +196,12 @@ export default function FeedScreen() {
     [token],
   );
 
+  const userId = user?.id;
+  const postsRef = useRef<FeedPost[]>(initialCache?.posts ?? []);
+  useEffect(() => {
+    postsRef.current = posts;
+  }, [posts]);
+
   const loadInitial = useCallback(async () => {
     if (!token) {
       setPosts([]);
@@ -186,20 +209,35 @@ export default function FeedScreen() {
       setLoading(false);
       return;
     }
-    setLoading(true);
     setFeedError(null);
+
+    // Cached posts are already on screen; recently fetched data needs no
+    // refetch when hopping between tabs.
+    if (postsRef.current.length > 0) {
+      if (isCacheFresh(userId, FEED_CACHE_KEY)) return;
+    } else {
+      setLoading(true);
+    }
+
     try {
       const page = await fetchPage(null);
       setPosts(page.posts);
       setNextCursor(page.next_cursor);
+      writeDiskCache(userId, FEED_CACHE_KEY, {
+        posts: page.posts,
+        next_cursor: page.next_cursor,
+      });
     } catch (e) {
       setFeedError(e instanceof Error ? e.message : "Could not load feed.");
-      setPosts([]);
-      setNextCursor(null);
+      // Keep cached posts on screen if we have them.
+      if (postsRef.current.length === 0) {
+        setPosts([]);
+        setNextCursor(null);
+      }
     } finally {
       setLoading(false);
     }
-  }, [token, fetchPage]);
+  }, [token, fetchPage, userId]);
 
   useEffect(() => {
     void loadInitial();
@@ -251,12 +289,16 @@ export default function FeedScreen() {
       const page = await fetchPage(null);
       setPosts(page.posts);
       setNextCursor(page.next_cursor);
+      writeDiskCache(userId, FEED_CACHE_KEY, {
+        posts: page.posts,
+        next_cursor: page.next_cursor,
+      });
     } catch (e) {
       setFeedError(e instanceof Error ? e.message : "Could not refresh.");
     } finally {
       setRefreshing(false);
     }
-  }, [token, fetchPage]);
+  }, [token, fetchPage, userId]);
 
   /** Tap the Feed tab while it's already focused → smooth scroll to top and
    * kick off a refresh. Pattern matches Instagram/Twitter's top-of-feed jump. */
@@ -590,7 +632,9 @@ export default function FeedScreen() {
             <View
               style={[styles.errorBanner, { bottom: 24 + insets.bottom }]}
             >
-              <Text style={styles.errorText}>{feedError}</Text>
+              <Text style={styles.errorText}>
+                {friendlyError(feedError).message}
+              </Text>
               <Pressable onPress={() => void loadInitial()}>
                 <Text style={styles.errorRetry}>Retry</Text>
               </Pressable>
