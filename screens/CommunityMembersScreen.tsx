@@ -37,6 +37,14 @@ import {
 import { Colors } from "../constants/Colors";
 import { Fonts } from "../constants/Fonts";
 import { API_BASE_URL } from "../constants/Api";
+import Button from "../components/Button";
+import {
+  DETAIL_FRESH_MS,
+  isCacheFresh,
+  patchMemCache,
+  readMemCache,
+  writeMemCache,
+} from "../utils/diskCache";
 import { useAuth } from "../context/AuthContext";
 import { SkeletonList, SkeletonRow } from "../components/Skeleton";
 import {
@@ -656,14 +664,23 @@ export default function CommunityMembersScreen({ route }: Props) {
   const { token, profile } = useAuth();
   const currentUserId = profile?.userProfile?.id;
 
-  const [members, setMembers] = useState<Member[]>([]);
-  const [loading, setLoading] = useState(true);
+  const membersCacheName = `members:${communityId}`;
+  const cachedMembers = useMemo(
+    () => readMemCache<Member[]>(currentUserId, membersCacheName),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const membersCountRef = useRef(cachedMembers?.length ?? 0);
+  const pendingFreshWriteRef = useRef(false);
+  const [members, setMembers] = useState<Member[]>(cachedMembers ?? []);
+  const [loading, setLoading] = useState(!cachedMembers);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [respondingId, setRespondingId] = useState<string | null>(null);
   const [actionMember, setActionMember] = useState<Member | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<Member | null>(null);
   const [canManageMembers, setCanManageMembers] = useState(initialIsAdmin);
 
   // Search bar focus animation
@@ -697,7 +714,7 @@ export default function CommunityMembersScreen({ route }: Props) {
     async (isRefresh = false) => {
       if (!token) return;
       if (isRefresh) setRefreshing(true);
-      else setLoading(true);
+      else if (membersCountRef.current === 0) setLoading(true);
       setError("");
       try {
         const res = await fetch(
@@ -711,11 +728,17 @@ export default function CommunityMembersScreen({ route }: Props) {
         );
         const json = await res.json();
         if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`);
-        setMembers(json.members ?? []);
+        const nextMembers: Member[] = json.members ?? [];
+        membersCountRef.current = nextMembers.length;
+        pendingFreshWriteRef.current = true;
+        setMembers(nextMembers);
       } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Failed to load members.",
-        );
+        // Keep showing the cached list when a quiet refresh fails.
+        if (membersCountRef.current === 0) {
+          setError(
+            err instanceof Error ? err.message : "Failed to load members.",
+          );
+        }
       } finally {
         if (isRefresh) setRefreshing(false);
         else setLoading(false);
@@ -751,7 +774,25 @@ export default function CommunityMembersScreen({ route }: Props) {
     [communityId, navigation, token],
   );
 
+  // Fresh network data resets the cache clock; local edits (promote, remove,
+  // accept) only update the stored value.
   useEffect(() => {
+    if (!cachedMembers && !pendingFreshWriteRef.current) return;
+    if (pendingFreshWriteRef.current) {
+      pendingFreshWriteRef.current = false;
+      writeMemCache(currentUserId, membersCacheName, members);
+    } else {
+      patchMemCache(currentUserId, membersCacheName, members);
+    }
+  }, [members, currentUserId, membersCacheName, cachedMembers]);
+
+  useEffect(() => {
+    if (
+      cachedMembers &&
+      isCacheFresh(currentUserId, membersCacheName, DETAIL_FRESH_MS)
+    ) {
+      return;
+    }
     void fetchMembers();
   }, [fetchMembers]);
 
@@ -857,6 +898,7 @@ export default function CommunityMembersScreen({ route }: Props) {
       }
       setMembers((prev) => prev.filter((m) => m.user.id !== userId));
       setActionMember(null);
+      setRemoveTarget(null);
     } catch {
       Alert.alert("Error", "Something went wrong. Please try again.");
     } finally {
@@ -865,19 +907,10 @@ export default function CommunityMembersScreen({ route }: Props) {
   }
 
   function confirmRemove(member: Member) {
-    const name = displayName(member.user);
-    Alert.alert(
-      "Remove member?",
-      `Are you sure you want to remove ${name} from this community?`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Remove",
-          style: "destructive",
-          onPress: () => handleRemoveMember(member.user.id),
-        },
-      ],
-    );
+    // Close the actions sheet first, then present the confirmation once it
+    // has dismissed (two native modals can't reliably stack on iOS).
+    setActionMember(null);
+    setTimeout(() => setRemoveTarget(member), 280);
   }
 
   async function handleRespond(userId: string, decision: "accept" | "reject") {
@@ -1109,6 +1142,54 @@ export default function CommunityMembersScreen({ route }: Props) {
         }
         onRemove={() => actionMember && confirmRemove(actionMember)}
       />
+
+      <Modal
+        visible={removeTarget !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!actionLoading) setRemoveTarget(null);
+        }}
+      >
+        <Pressable
+          style={confirmStyles.backdrop}
+          onPress={() => !actionLoading && setRemoveTarget(null)}
+        >
+          <Pressable style={confirmStyles.card} onPress={() => {}}>
+            <Text style={confirmStyles.title}>Remove Member?</Text>
+            <Text style={confirmStyles.body}>
+              Are you sure you want to remove{" "}
+              <Text style={confirmStyles.name}>
+                {removeTarget ? displayName(removeTarget.user) : ""}
+              </Text>{" "}
+              from this community? They can request to join again later.
+            </Text>
+            <View style={confirmStyles.actions}>
+              <View style={confirmStyles.cell}>
+                <Button
+                  label="Cancel"
+                  variant="outline"
+                  fullWidth
+                  disabled={actionLoading}
+                  onPress={() => setRemoveTarget(null)}
+                />
+              </View>
+              <View style={confirmStyles.cell}>
+                <Button
+                  label="Remove"
+                  variant="destructive"
+                  fullWidth
+                  loading={actionLoading}
+                  disabled={actionLoading}
+                  onPress={() =>
+                    removeTarget && void handleRemoveMember(removeTarget.user.id)
+                  }
+                />
+              </View>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -1230,5 +1311,48 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.gabarito.semiBold,
     fontSize: 14,
     color: Colors.primary,
+  },
+});
+
+// Matches the confirm dialogs used elsewhere (e.g. Leave Community).
+const confirmStyles = StyleSheet.create({
+  backdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.45)",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 32,
+  },
+  card: {
+    width: "100%",
+    backgroundColor: "#fff",
+    borderRadius: 20,
+    padding: 24,
+    gap: 12,
+  },
+  title: {
+    fontFamily: Fonts.gabarito.bold,
+    fontSize: 20,
+    color: Colors.dark,
+    textAlign: "center",
+  },
+  body: {
+    fontFamily: Fonts.instrument.regular,
+    fontSize: 15,
+    color: "#555",
+    textAlign: "center",
+    lineHeight: 22,
+  },
+  name: {
+    fontFamily: Fonts.instrument.medium,
+    color: Colors.dark,
+  },
+  actions: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 8,
+  },
+  cell: {
+    flex: 1,
   },
 });

@@ -65,6 +65,7 @@ export type RootStackParamList = {
   CommunityStackParamList,
   | "CommunityDetail"
   | "CommunityMembers"
+  | "CommunityLinks"
   | "CommunityInfo"
   | "CommunityEvents"
   | "EditCommunity"

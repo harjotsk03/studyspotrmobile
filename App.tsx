@@ -40,7 +40,7 @@ import {
 import { ChatUnreadProvider } from "./context/ChatUnreadContext";
 import { FeedInteractionsProvider } from "./context/FeedInteractionsContext";
 import { SearchStateProvider } from "./context/SearchStateContext";
-import { SpotsProvider } from "./context/SpotsContext";
+import { SpotsProvider, useSpots } from "./context/SpotsContext";
 import {
   FeedActivityProvider,
   useFeedActivity,
@@ -65,6 +65,7 @@ import CommunityEventsScreen from "./screens/CommunityEventsScreen";
 import CreateEventScreen from "./screens/CreateEventScreen";
 import InviteEventScreen from "./screens/InviteEventScreen";
 import CommunityMembersScreen from "./screens/CommunityMembersScreen";
+import CommunityLinksScreen from "./screens/CommunityLinksScreen";
 import ProfileSectionScreen, {
   type ProfileStackParamList,
 } from "./screens/ProfileSectionScreen";
@@ -86,6 +87,7 @@ import ProfileSettingsScreen from "./screens/ProfileSettingsScreen";
 import BlockedUsersScreen from "./screens/BlockedUsersScreen";
 import ProfileConnectionsScreen from "./screens/ProfileConnectionsScreen";
 import LoginScreen from "./screens/LoginScreen";
+import AuthLoadingScreen from "./components/AuthLoadingScreen";
 import RegisterScreen from "./screens/RegisterScreen";
 import ForgotPasswordScreen from "./screens/ForgotPasswordScreen";
 import CompleteProfileScreen from "./screens/CompleteProfileScreen";
@@ -143,6 +145,7 @@ function CommunityStackScreen() {
         name="CommunityMembers"
         component={CommunityMembersScreen}
       />
+        <CommunityStack.Screen name="CommunityLinks" component={CommunityLinksScreen} />
     </CommunityStack.Navigator>
   );
 }
@@ -232,10 +235,17 @@ const tabAvatarStyles = StyleSheet.create({
 });
 
 function AppContent() {
-  const { profile, needsOnboarding } = useAuth();
+  const { profile, needsOnboarding, isLoading } = useAuth();
   const { unreadCount } = useNotifications();
   const { feedLoading } = useFeedActivity();
   const { isOverlayOpen } = useFullScreenOverlay();
+  const { spotsHydrated } = useSpots();
+
+  // Still restoring the saved session (and the cached spots, which are only
+  // a quick disk read) — don't flash the login screen or an empty map.
+  if (isLoading || (profile && !spotsHydrated)) {
+    return <AuthLoadingScreen />;
+  }
 
   if (!profile) {
     return (
@@ -441,6 +451,7 @@ function AppContent() {
           name="CommunityMembers"
           component={CommunityMembersScreen}
         />
+        <RootStack.Screen name="CommunityLinks" component={CommunityLinksScreen} />
         <RootStack.Screen
           name="BlockedUsers"
           component={BlockedUsersScreen}

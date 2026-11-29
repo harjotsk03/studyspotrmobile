@@ -29,6 +29,7 @@ import {
 import { describeBodyForPreview, stripReplyForPreview } from "../utils/messageShare";
 import NewMessageModal from "../components/NewMessageModal";
 import SwipeToDeleteRow from "../components/SwipeToDeleteRow";
+import ErrorState from "../components/ErrorState";
 
 /** Per-user cache key for the conversations list. */
 const CACHE_KEY_PREFIX = "chat:conversations:";
@@ -335,17 +336,7 @@ export default function MessagesScreen() {
             // than a "no conversations" empty state so we don't flash the
             // wrong copy at users who do have prior messages.
             !hydrated ? null : error ? (
-              <View style={styles.emptyCard}>
-                <Text style={styles.emptyTitle}>Couldn't load messages</Text>
-                <Text style={styles.emptyBody}>{error}</Text>
-                <TouchableOpacity
-                  onPress={onRefresh}
-                  activeOpacity={0.7}
-                  style={styles.retryButton}
-                >
-                  <Text style={styles.retryLabel}>Retry</Text>
-                </TouchableOpacity>
-              </View>
+              <ErrorState error={error} onRetry={onRefresh} />
             ) : (
               <View style={styles.emptyCenter}>
                 <MessageCircle

@@ -17,6 +17,7 @@ import { Colors } from "../constants/Colors";
 import { Fonts } from "../constants/Fonts";
 import { API_BASE_URL } from "../constants/Api";
 import { useAuth } from "../context/AuthContext";
+import { isCacheFresh, readMemCache, writeDiskCache } from "../utils/diskCache";
 import { useCommunityCache } from "../context/CommunityCacheContext";
 import Button from "../components/Button";
 import CommunityCard from "../components/CommunityCard";
@@ -239,11 +240,24 @@ export default function CommunityScreen() {
   const route = useRoute<RouteProp<CommunityStackParamList, "CommunityList">>();
   const openEventId = route.params?.openEventId;
   const openEventNonce = route.params?.openEventNonce;
-  const { token } = useAuth();
+  const { token, profile } = useAuth();
+  const cacheUserId = profile?.userProfile?.id;
   const { removedCommunityIds } = useCommunityCache();
 
-  const [communities, setCommunities] = useState<CommunityData[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Seed from the in-memory cache primed during the loading screen.
+  const seedCommunities = useMemo(
+    () => readMemCache<CommunityData[]>(cacheUserId, "communities") ?? [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const seedEvents = useMemo(
+    () => readMemCache<BrowseEvent[]>(cacheUserId, "events") ?? [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const [communities, setCommunities] =
+    useState<CommunityData[]>(seedCommunities);
+  const [loading, setLoading] = useState(seedCommunities.length === 0);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -279,8 +293,8 @@ export default function CommunityScreen() {
     setTabSwitchInnerWidth(e.nativeEvent.layout.width - 8);
   };
 
-  const [events, setEvents] = useState<BrowseEvent[]>([]);
-  const [eventsLoading, setEventsLoading] = useState(true);
+  const [events, setEvents] = useState<BrowseEvent[]>(seedEvents);
+  const [eventsLoading, setEventsLoading] = useState(seedEvents.length === 0);
   const [eventsRefreshing, setEventsRefreshing] = useState(false);
   const [eventsError, setEventsError] = useState("");
   const [eventQuery, setEventQuery] = useState("");
@@ -323,7 +337,7 @@ export default function CommunityScreen() {
   const fetchCommunities = async (isRefresh = false) => {
     if (!token) return;
     if (isRefresh) setRefreshing(true);
-    else setLoading(true);
+    else if (communitiesRef.current.length === 0) setLoading(true);
     setError("");
     try {
       const res = await fetch(
@@ -341,10 +355,14 @@ export default function CommunityScreen() {
         (c, i) => toCommunityData(c, i),
       );
       setCommunities(mapped);
+      writeDiskCache(cacheUserId, "communities", mapped);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to load communities.",
-      );
+      // Keep any cached list visible; only show the error state when empty.
+      if (communitiesRef.current.length === 0) {
+        setError(
+          err instanceof Error ? err.message : "Failed to load communities.",
+        );
+      }
     } finally {
       if (isRefresh) setRefreshing(false);
       else setLoading(false);
@@ -354,7 +372,7 @@ export default function CommunityScreen() {
   const fetchEvents = async (isRefresh = false) => {
     if (!token) return;
     if (isRefresh) setEventsRefreshing(true);
-    else setEventsLoading(true);
+    else if (eventsRef.current.length === 0) setEventsLoading(true);
     setEventsError("");
     try {
       const res = await fetch(`${API_BASE_URL}/api/v1/events?filter=all`, {
@@ -386,20 +404,35 @@ export default function CommunityScreen() {
             new Date(a.start_time).getTime() - new Date(b.start_time).getTime(),
         );
       setEvents(normalized);
+      writeDiskCache(cacheUserId, "events", normalized);
     } catch (err) {
-      setEventsError(
-        err instanceof Error ? err.message : "Failed to load events.",
-      );
-      setEvents([]);
+      if (eventsRef.current.length === 0) {
+        setEventsError(
+          err instanceof Error ? err.message : "Failed to load events.",
+        );
+        setEvents([]);
+      }
     } finally {
       if (isRefresh) setEventsRefreshing(false);
       else setEventsLoading(false);
     }
   };
 
+  const communitiesRef = useRef<CommunityData[]>(seedCommunities);
+  const eventsRef = useRef<BrowseEvent[]>(seedEvents);
   useEffect(() => {
-    void fetchCommunities();
-    void fetchEvents();
+    communitiesRef.current = communities;
+  }, [communities]);
+  useEffect(() => {
+    eventsRef.current = events;
+  }, [events]);
+
+  // Cached lists are already on screen; refresh silently, and skip the
+  // network entirely when they were fetched moments ago (tab hopping).
+  useEffect(() => {
+    if (!token) return;
+    if (!isCacheFresh(cacheUserId, "communities")) void fetchCommunities();
+    if (!isCacheFresh(cacheUserId, "events")) void fetchEvents();
   }, [token]);
 
   const consumedOpenKeyRef = useRef<string | null>(null);

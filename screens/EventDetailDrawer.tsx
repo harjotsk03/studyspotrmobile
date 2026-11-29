@@ -4,6 +4,7 @@ import {
   Alert,
   Animated,
   Image,
+  Linking,
   Modal,
   PanResponder,
   Pressable,
@@ -17,6 +18,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   CalendarDays,
   Check,
+  ExternalLink,
   Flag,
   MapPin,
   Pencil,
@@ -65,6 +67,10 @@ export interface CommunityEvent {
   attendee_count?: number;
   attendees?: Attendee[];
   user_rsvp_status?: RsvpStatus;
+  /** How people RSVP: in the app (default), via an external link, or not at all. */
+  rsvp_mode?: "in_app" | "external" | "none" | null;
+  rsvp_url?: string | null;
+  rsvp_label?: string | null;
   created_by?: string;
   created_by_id?: string;
   community_id?: string;
@@ -790,6 +796,14 @@ export default function EventDetailDrawer({
     userCommunityRole === "admin" || userCommunityRole === "owner";
   const canManageEvent = canDeleteEvent || isCreator || isCommunityAdmin;
 
+  async function openExternalRsvp(url: string) {
+    try {
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert("Couldn't open link", "Try opening it from your browser.");
+    }
+  }
+
   function handleEditEvent() {
     if (!detailEvent) return;
     onClose();
@@ -1110,6 +1124,17 @@ export default function EventDetailDrawer({
                 <Share2 size={20} color={Colors.dark} strokeWidth={2} />
                 <Text style={styles.fullShareButtonText}>Share Event</Text>
               </TouchableOpacity>
+            ) : detailEvent.rsvp_mode === "external" && detailEvent.rsvp_url ? (
+              <Button
+                label={detailEvent.rsvp_label?.trim() || "RSVP"}
+                variant="default"
+                icon={<ExternalLink size={18} color="#fff" strokeWidth={2.4} />}
+                onPress={() => void openExternalRsvp(detailEvent.rsvp_url!)}
+              />
+            ) : detailEvent.rsvp_mode === "none" ? (
+              <View style={styles.noRsvpPill}>
+                <Text style={styles.noRsvpText}>No RSVP needed — just show up</Text>
+              </View>
             ) : isgoing ? (
               <Button
                 label="Leave Event"
@@ -1516,6 +1541,19 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.gabarito.semiBold,
     fontSize: 16,
     color: Colors.dark,
+  },
+  noRsvpPill: {
+    height: 52,
+    borderRadius: 14,
+    backgroundColor: "#F1F1F1",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 16,
+  },
+  noRsvpText: {
+    fontFamily: Fonts.instrument.medium,
+    fontSize: 14,
+    color: "#6B6B6B",
   },
   deleteEventButton: {
     backgroundColor: "#FEF2F2",
