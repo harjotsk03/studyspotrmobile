@@ -44,6 +44,7 @@ import {
   EllipsisVertical,
   Flag,
   Image as ImageIcon,
+  Lock,
   MapPin,
   MessageSquarePlus,
   Plug,
@@ -608,6 +609,11 @@ export default function SpotDetailScreen({ route, navigation }: Props) {
   const address =
     typeof spot.address === "string" ? spot.address.trim() : "";
   const alwaysOpen = isSpotAlwaysOpen(spot);
+  const isPrivate = spot.access_type === "private";
+  const accessNote =
+    typeof spot.access_note === "string" ? spot.access_note.trim() : "";
+  const imageCredit =
+    typeof spot.image_credit === "string" ? spot.image_credit.trim() : "";
   const openLabel = formatClockLabel(spot.open_time);
   const closeLabel = formatClockLabel(spot.close_time);
   const hoursLabel = alwaysOpen
@@ -902,6 +908,13 @@ export default function SpotDetailScreen({ route, navigation }: Props) {
                 )}
               />
               {heroScrim}
+              {imageCredit && heroSlideIndex === 0 ? (
+                <View style={styles.photoCredit} pointerEvents="none">
+                  <Text style={styles.photoCreditText} numberOfLines={1}>
+                    {imageCredit}
+                  </Text>
+                </View>
+              ) : null}
               {galleryItems.length > 1 ? (
                 <Pressable
                   accessibilityRole="button"
@@ -978,6 +991,15 @@ export default function SpotDetailScreen({ route, navigation }: Props) {
           ) : null}
 
           <Text style={styles.name}>{title}</Text>
+
+          {isPrivate ? (
+            <View style={styles.accessChip}>
+              <Lock size={13} color={Colors.primary} strokeWidth={2.4} />
+              <Text style={styles.accessChipText} numberOfLines={2}>
+                {accessNote ? `Private · ${accessNote}` : "Private · members only"}
+              </Text>
+            </View>
+          ) : null}
 
           {ratingLabel || reviewCount || distanceLabel ? (
             <View style={styles.metaRow}>
@@ -1226,9 +1248,9 @@ export default function SpotDetailScreen({ route, navigation }: Props) {
                       {dateLbl ? (
                         <Text style={styles.reviewDate}>{dateLbl}</Text>
                       ) : null}
-                      <Text style={styles.reviewBody}>
-                        {typeof r.content === "string" ? r.content : ""}
-                      </Text>
+                      {typeof r.content === "string" && r.content.trim() ? (
+                        <Text style={styles.reviewBody}>{r.content}</Text>
+                      ) : null}
                       {imgs.length > 0 ? (
                         <ScrollView
                           horizontal
@@ -1514,6 +1536,40 @@ const styles = StyleSheet.create({
     width: "100%",
     height: HERO_HEIGHT,
     backgroundColor: "#EDEDED",
+  },
+  photoCredit: {
+    position: "absolute",
+    left: 14,
+    bottom: 38,
+    maxWidth: "62%",
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: "rgba(25,25,25,0.6)",
+  },
+  photoCreditText: {
+    fontFamily: Fonts.instrument.regular,
+    fontSize: 11,
+    color: "#fff",
+  },
+  accessChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "#F1F4F8",
+    marginTop: -4,
+    marginBottom: 10,
+    maxWidth: "100%",
+  },
+  accessChipText: {
+    fontFamily: Fonts.gabarito.semiBold,
+    fontSize: 13,
+    color: Colors.primary,
+    flexShrink: 1,
   },
   photoCounter: {
     position: "absolute",

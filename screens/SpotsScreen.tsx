@@ -62,6 +62,7 @@ import {
   Filter,
   LocateIcon,
   MapPin,
+  Plus,
   Presentation,
   RotateCcw,
   Star,
@@ -147,6 +148,19 @@ export default function SpotsScreen() {
   const navigation =
     useNavigation<NativeStackNavigationProp<SpotsStackParamList>>();
   const { token } = useAuth();
+
+  // Create-a-spot entry points (A/B test version B): a clear "Add spot"
+  // button, and long-press anywhere on the map to start a spot right there.
+  const startCreateSpot = useCallback(
+    (at?: { latitude: number; longitude: number }) => {
+      if (!token) {
+        Alert.alert("Sign in", "Sign in or create an account to add a study spot.");
+        return;
+      }
+      navigation.navigate("CreateSpot", at);
+    },
+    [navigation, token],
+  );
 
   const {
     spots,
@@ -762,6 +776,7 @@ export default function SpotsScreen() {
             onRegionChangeComplete={handleRegionChangeComplete}
             onPanDrag={Keyboard.dismiss}
             onPress={Keyboard.dismiss}
+            onLongPress={(e) => startCreateSpot(e.nativeEvent.coordinate)}
           >
             {mapSpots.map((spot) => {
               const coords = getSpotCoordinates(spot);
@@ -834,6 +849,7 @@ export default function SpotsScreen() {
       trackMarkers,
       navigation,
       renderSpotCard,
+      startCreateSpot,
       userLocation,
       width,
     ],
@@ -968,6 +984,13 @@ export default function SpotsScreen() {
               icon={<Filter size={16} color={Colors.dark} />}
               variant="secondary"
               onPress={() => setFiltersOpen(true)}
+            />
+            <Button
+              size="sm"
+              label="Add spot"
+              icon={<Plus size={16} color="#ffffff" strokeWidth={2.6} />}
+              variant="accent"
+              onPress={() => startCreateSpot()}
             />
           </View>
         </View>

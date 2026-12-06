@@ -46,6 +46,12 @@ export type StudySpot = {
   created_by_name?: string;
   created_by_profile_photo?: string;
   image_url?: string;
+  /** "public" (default) or "private" (needs a membership or access). */
+  access_type?: "public" | "private" | string;
+  /** Who can get in when private, e.g. "WeWork members". */
+  access_note?: string | null;
+  /** Credit line for an auto-found openly licensed or map photo. */
+  image_credit?: string | null;
   [key: string]: unknown;
 };
 

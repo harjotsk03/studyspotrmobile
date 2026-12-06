@@ -91,7 +91,7 @@ type VibeChoice = {
   Icon: LucideIcon;
 };
 
-const NOISE_CHOICES: VibeChoice[] = [
+export const NOISE_CHOICES: VibeChoice[] = [
   {
     value: "Quiet",
     label: "Quiet",
@@ -118,7 +118,7 @@ const NOISE_CHOICES: VibeChoice[] = [
   },
 ];
 
-const LIGHTING_CHOICES: VibeChoice[] = [
+export const LIGHTING_CHOICES: VibeChoice[] = [
   {
     value: "Dim",
     label: "Dim",
@@ -139,7 +139,7 @@ const LIGHTING_CHOICES: VibeChoice[] = [
   },
 ];
 
-const TABLES_CHOICES: VibeChoice[] = [
+export const TABLES_CHOICES: VibeChoice[] = [
   {
     value: "Limited",
     label: "Limited",
@@ -204,14 +204,14 @@ function dateToTimeString(date: Date): string {
   return `${hours}:${minutes}`;
 }
 
-function formatTimeLabel(raw: string, fallbackHour: number): string {
+export function formatTimeLabel(raw: string, fallbackHour: number): string {
   return timeStringToDate(raw, fallbackHour).toLocaleTimeString("en-US", {
     hour: "numeric",
     minute: "2-digit",
   });
 }
 
-function asStudySpot(raw: unknown): StudySpot | null {
+export function asStudySpot(raw: unknown): StudySpot | null {
   if (!raw || typeof raw !== "object") return null;
   const rec = raw as Record<string, unknown>;
   const nested = rec.spot;
@@ -223,7 +223,7 @@ function asStudySpot(raw: unknown): StudySpot | null {
   return null;
 }
 
-function formatGeocodedAddress(
+export function formatGeocodedAddress(
   result: Location.LocationGeocodedAddress,
   fallback: string,
 ): string {
@@ -256,7 +256,7 @@ const FIELD_ORDER: WizardField[] = [
   "photos",
 ];
 
-function VibePicker({
+export function VibePicker({
   label,
   choices,
   value,
@@ -404,7 +404,7 @@ function VibePicker({
   );
 }
 
-function AmenityCard({
+export function AmenityCard({
   title,
   subtitle,
   Icon,
@@ -516,7 +516,7 @@ function SwitchRow({
   );
 }
 
-function TimeSelectRow({
+export function TimeSelectRow({
   label,
   value,
   fallbackHour,

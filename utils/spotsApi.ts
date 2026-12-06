@@ -221,13 +221,19 @@ export async function fetchReviewsByUserId(
   return Array.isArray(reviews) ? (reviews as SpotReview[]) : [];
 }
 
-/** Multipart POST createSpot: `spotData` JSON string + 1–5 `images`. */
+/**
+ * Multipart POST createSpot: `spotData` JSON string + 1–5 `images`.
+ * The redesigned flow can send no images when `spotData.auto_photo_id` is set
+ * ("Find a photo for me"); the server fetches that photo itself.
+ */
 export async function createSpotMultipart(
   spotData: Record<string, unknown>,
   imageAssets: { uri: string; mimeType?: string | null; fileName?: string | null }[],
   token?: string | null,
 ): Promise<{ spot?: StudySpot } & Record<string, unknown>> {
-  if (imageAssets.length < 1 || imageAssets.length > 5) {
+  const usesAutoPhoto =
+    typeof spotData.auto_photo_id === "string" && spotData.auto_photo_id.trim().length > 0;
+  if (imageAssets.length > 5 || (imageAssets.length < 1 && !usesAutoPhoto)) {
     throw new Error("Choose between 1 and 5 photos for your spot.");
   }
 
@@ -279,6 +285,32 @@ export async function createSpotMultipart(
   }
 
   return json as Record<string, unknown>;
+}
+
+/** One openly licensed photo suggestion from `GET /spots/find-photo`. */
+export type SpotPhotoSuggestion = {
+  id: string;
+  title: string;
+  thumbnail: string;
+  credit: string;
+  landing_url: string | null;
+};
+
+/** "Find a photo for me": openly licensed photos that match the place. */
+export async function findSpotPhotos(
+  query: { name: string; address: string },
+  token?: string | null,
+): Promise<SpotPhotoSuggestion[]> {
+  const params = new URLSearchParams({ name: query.name, address: query.address });
+  const res = await fetch(`${SPOTS_API_BASE}/find-photo?${params.toString()}`, {
+    headers: withAuth({ Accept: "application/json" }, token),
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(apiError(json, `Could not search for photos (${res.status})`));
+  }
+  const photos = (json as { photos?: unknown } | null)?.photos;
+  return Array.isArray(photos) ? (photos as SpotPhotoSuggestion[]) : [];
 }
 
 /**
