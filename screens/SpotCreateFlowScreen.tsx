@@ -39,6 +39,7 @@ import {
   Globe,
   ImagePlus,
   Lock,
+  Map as MapIcon,
   MapPin,
   Navigation,
   Pencil,
@@ -87,7 +88,10 @@ type Props = NativeStackScreenProps<
 type Coords = { latitude: number; longitude: number };
 type HoursMode = "unsure" | "always" | "set";
 type AccessType = "public" | "private";
-type Photo = { kind: "own"; asset: ImagePicker.ImagePickerAsset };
+type Photo =
+  | { kind: "own"; asset: ImagePicker.ImagePickerAsset }
+  /** Snapshot of the map around the pin, for people who aren't at the spot. */
+  | { kind: "map"; uri: string };
 
 const STEP_COPY = [
   { title: "Where is it?", subtitle: "Find it on the map. We'll fill in the address for you." },
@@ -167,6 +171,9 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
   const [closeTime, setCloseTime] = useState("22:00");
   const [hoursPicker, setHoursPicker] = useState<"open" | "close" | null>(null);
   const [photo, setPhoto] = useState<Photo | null>(null);
+  const [coverOpen, setCoverOpen] = useState(false);
+  const [makingCover, setMakingCover] = useState(false);
+  const coverMapRef = useRef<MapView | null>(null);
   const [rating, setRating] = useState(0);
   const [review, setReview] = useState("");
 
@@ -358,7 +365,7 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
   const choosePhoto = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (perm.status !== "granted") {
-      Alert.alert("Photos are off", "Allow photo access, or let us find one for you.");
+      Alert.alert("Photos are off", "Allow photo access, or use a map cover for now.");
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -371,7 +378,22 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
     }
   };
 
-  const photoUri = photo?.asset.uri ?? null;
+  const useMapCover = async () => {
+    if (!coverMapRef.current) return;
+    setMakingCover(true);
+    try {
+      const uri = await coverMapRef.current.takeSnapshot({ format: "jpg", quality: 0.9, result: "file" });
+      setPhoto({ kind: "map", uri });
+      setCoverOpen(false);
+      clearError("photo");
+    } catch {
+      Alert.alert("Couldn't make the map cover", "Try again, or add a photo of your own.");
+    } finally {
+      setMakingCover(false);
+    }
+  };
+
+  const photoUri = photo ? (photo.kind === "own" ? photo.asset.uri : photo.uri) : null;
 
   // ── Navigation between steps ───────────────────────────────────────────
   const validate = (s: number): boolean => {
@@ -466,7 +488,12 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
       content: review.trim(),
     };
     const files: { uri: string; mimeType?: string | null; fileName?: string | null }[] = [];
-    files.push({ uri: photo.asset.uri, mimeType: photo.asset.mimeType, fileName: photo.asset.fileName });
+    if (photo.kind === "own") {
+      files.push({ uri: photo.asset.uri, mimeType: photo.asset.mimeType, fileName: photo.asset.fileName });
+    } else {
+      files.push({ uri: photo.uri, mimeType: "image/jpeg", fileName: "map-cover.jpg" });
+      payload.photo_kind = "map";
+    }
 
     setPublishing(true);
     try {
@@ -838,14 +865,70 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
         {photoUri ? (
           <View style={styles.photoPreview}>
             <Image source={{ uri: photoUri }} style={styles.photoPreviewImage} />
+            {photo?.kind === "map" ? (
+              <View style={styles.coverTag}>
+                <Text style={styles.coverTagText}>Map cover · swap for a real photo anytime</Text>
+              </View>
+            ) : null}
             <Pressable style={styles.photoChange} onPress={() => setPhoto(null)} hitSlop={8}>
               <X size={16} color="#fff" strokeWidth={2.6} />
+            </Pressable>
+          </View>
+        ) : coverOpen && pin ? (
+          <View style={styles.coverCard}>
+            <View style={styles.coverMap}>
+              <MapView
+                ref={coverMapRef}
+                style={StyleSheet.absoluteFill}
+                initialRegion={{ ...pin, latitudeDelta: 0.003, longitudeDelta: 0.003 }}
+                scrollEnabled={false}
+                zoomEnabled={false}
+                rotateEnabled={false}
+                pitchEnabled={false}
+                showsPointsOfInterests
+                toolbarEnabled={false}
+              >
+                <Marker coordinate={pin} anchor={{ x: 0.5, y: 1 }}>
+                  <View style={styles.pin}>
+                    <MapPin color="#fff" size={20} strokeWidth={2.4} />
+                  </View>
+                </Marker>
+              </MapView>
+            </View>
+            <Text style={styles.coverText}>
+              Not there right now? Use the map as the cover, and you or anyone else can add a real photo later.
+            </Text>
+            <Button
+              label="Use this map cover"
+              fullWidth
+              loading={makingCover}
+              disabled={makingCover}
+              icon={<MapIcon size={16} color="#fff" />}
+              onPress={() => void useMapCover()}
+            />
+            <Pressable onPress={() => setCoverOpen(false)} hitSlop={8} style={styles.coverBack}>
+              <Text style={styles.coverBackText}>Back to photo options</Text>
             </Pressable>
           </View>
         ) : (
           <View style={[styles.photoOptions, errors.photo ? styles.errorBorderSoft : null]}>
             <PhotoOption Icon={Camera} title="Take one now" subtitle="Best if you're there" onPress={() => void takePhoto()} />
-            <PhotoOption Icon={ImagePlus} title="Choose from my photos" subtitle="From your camera roll" onPress={() => void choosePhoto()} last />
+            <PhotoOption
+              Icon={ImagePlus}
+              title="Choose from my photos"
+              subtitle="From your camera roll"
+              onPress={() => void choosePhoto()}
+              last={!pin || Platform.OS === "web"}
+            />
+            {pin && Platform.OS !== "web" ? (
+              <PhotoOption
+                Icon={MapIcon}
+                title="Use a map cover for now"
+                subtitle="Not at the spot? Add a real photo later"
+                onPress={() => setCoverOpen(true)}
+                last
+              />
+            ) : null}
           </View>
         )}
 
@@ -1210,6 +1293,21 @@ const styles = StyleSheet.create({
   pressed: { backgroundColor: "#F4F4F4" },
   photoPreview: { height: 200, borderRadius: 18, overflow: "hidden", backgroundColor: "#ddd" },
   photoPreviewImage: { width: "100%", height: "100%" },
+  coverTag: {
+    position: "absolute",
+    left: 10,
+    bottom: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "rgba(25,25,25,0.6)",
+  },
+  coverTagText: { fontFamily: Fonts.instrument.medium, fontSize: 11, color: "#fff" },
+  coverCard: { backgroundColor: "#fff", borderRadius: 18, padding: 12, gap: 12, borderWidth: 1, borderColor: "#E6E6E6" },
+  coverMap: { height: 170, borderRadius: 14, overflow: "hidden", backgroundColor: "#EAEAEA" },
+  coverText: { fontFamily: Fonts.instrument.regular, fontSize: 14, color: "#555", lineHeight: 19 },
+  coverBack: { alignSelf: "center", paddingVertical: 4 },
+  coverBackText: { fontFamily: Fonts.gabarito.medium, fontSize: 14, color: Colors.primary },
   photoChange: {
     position: "absolute",
     top: 10,
