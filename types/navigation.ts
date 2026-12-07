@@ -13,10 +13,13 @@ export type AuthStackParamList = {
   ForgotPasswordScreen: undefined;
 };
 
+/** Optional starting pin for the create-a-spot flow (long-press on the map). */
+export type CreateSpotParams = { latitude?: number; longitude?: number } | undefined;
+
 export type SpotsStackParamList = {
   SpotsHome: undefined;
   SpotDetail: { spot: StudySpot };
-  CreateSpot: undefined;
+  CreateSpot: CreateSpotParams;
   EditSpot: { spot: StudySpot };
 };
 
@@ -59,7 +62,7 @@ export type RootStackParamList = {
     kind: "friends" | "communities";
   };
   SpotViewer: { spot: StudySpot };
-  CreateSpot: undefined;
+  CreateSpot: CreateSpotParams;
   UserPostsFeed: UserPostsFeedParams;
 } & Pick<
   CommunityStackParamList,

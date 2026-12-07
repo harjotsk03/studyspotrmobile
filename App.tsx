@@ -82,6 +82,7 @@ import SearchDropdown from "./components/SearchDropdown";
 import SpotsScreen from "./screens/SpotsScreen";
 import SpotDetailScreen from "./screens/SpotDetailScreen";
 import SpotWizardScreen from "./screens/SpotWizardScreen";
+import SpotCreateFlowScreen from "./screens/SpotCreateFlowScreen";
 import ProfileScreen from "./screens/ProfileScreen";
 import ProfileSettingsScreen from "./screens/ProfileSettingsScreen";
 import BlockedUsersScreen from "./screens/BlockedUsersScreen";
@@ -188,7 +189,7 @@ function SpotsStackScreen() {
     >
       <SpotsStack.Screen name="SpotsHome" component={SpotsScreen} />
       <SpotsStack.Screen name="SpotDetail" component={SpotDetailScreen} />
-      <SpotsStack.Screen name="CreateSpot" component={SpotWizardScreen} />
+      <SpotsStack.Screen name="CreateSpot" component={SpotCreateFlowScreen} />
       <SpotsStack.Screen name="EditSpot" component={SpotWizardScreen} />
     </SpotsStack.Navigator>
   );
@@ -410,7 +411,7 @@ function AppContent() {
           component={SpotDetailScreen}
           options={{ gestureEnabled: true }}
         />
-        <RootStack.Screen name="CreateSpot" component={SpotWizardScreen} />
+        <RootStack.Screen name="CreateSpot" component={SpotCreateFlowScreen} />
         <RootStack.Screen
           name="FeedPostDetail"
           component={FeedPostDetailScreen}
