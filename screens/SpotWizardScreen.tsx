@@ -971,9 +971,8 @@ export default function SpotWizardScreen({ route, navigation }: WizardProps) {
           token,
         );
         await refetchSpots();
-        Alert.alert("Spot updated", `"${name.trim()}" was saved.`, [
-          { text: "OK", onPress: () => navigation.goBack() },
-        ]);
+        showToast("Spot updated");
+        navigation.goBack();
         return;
       }
 
@@ -1418,11 +1417,11 @@ export default function SpotWizardScreen({ route, navigation }: WizardProps) {
         <View style={styles.footerContinue}>
           <Button
             label={
-              step === LAST_STEP_IDX
-                ? isEdit
-                  ? "Save changes"
-                  : "Publish spot"
-                : "Continue"
+              isEdit
+                ? "Save changes"
+                : step === LAST_STEP_IDX
+                  ? "Publish spot"
+                  : "Continue"
             }
             variant="default"
             fullWidth

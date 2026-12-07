@@ -73,6 +73,7 @@ import Button from "../components/Button";
 import { Colors } from "../constants/Colors";
 import { Fonts } from "../constants/Fonts";
 import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
 import {
   DETAIL_FRESH_MS,
   isCacheFresh,
@@ -373,6 +374,7 @@ export default function SpotDetailScreen({ route, navigation }: Props) {
   const { width: windowWidth } = useWindowDimensions();
   const { token, profile } = useAuth();
   const { refetchSpots } = useSpots();
+  const { showToast } = useToast();
   const user = profile?.userProfile;
 
   const spotId = route.params.spot.id;
@@ -813,6 +815,18 @@ export default function SpotDetailScreen({ route, navigation }: Props) {
         : []),
   ];
 
+  const handleReviewDeletePress = () => {
+    if (isSpotOwner) {
+      Alert.alert(
+        "Cannot delete review",
+        "As the creator of this spot, you cannot delete your initial review. You can edit your rating or review text at any time.",
+        [{ text: "OK" }]
+      );
+      return;
+    }
+    setConfirmDeleteReview(reviewMenuReview);
+  };
+
   const reviewOptions: ActionOption[] = reviewMenuReview
     ? [
         {
@@ -826,7 +840,7 @@ export default function SpotDetailScreen({ route, navigation }: Props) {
           icon: Trash2,
           label: "Delete review",
           destructive: true,
-          onPress: () => setConfirmDeleteReview(reviewMenuReview),
+          onPress: handleReviewDeletePress,
         },
       ]
     : [];
@@ -1436,6 +1450,7 @@ export default function SpotDetailScreen({ route, navigation }: Props) {
         onSuccess={async () => {
           await loadData();
           await refetchSpots();
+          showToast(composerMode === "create" ? "Review posted" : "Review updated");
         }}
       />
 
