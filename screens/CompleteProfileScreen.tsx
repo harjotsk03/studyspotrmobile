@@ -1,7 +1,10 @@
 import { type ReactNode, useMemo, useState } from "react";
+import AppConfirmModal from "../components/AppConfirmModal";
+import { useKeyboardVisible } from "../utils/useKeyboardVisible";
 import {
   Image,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -43,7 +46,7 @@ import ChipPicker from "../components/onboarding/ChipPicker";
 import SearchableSelect from "../components/onboarding/SearchableSelect";
 import {
   registerPushNotifications,
-  requestPushPermission,
+  requestPushPermissionDetailed,
 } from "../utils/pushNotifications";
 import { visibleUsername } from "../utils/profileCompleteness";
 
@@ -58,6 +61,7 @@ function asStringArray(value: unknown): string[] {
 
 export default function CompleteProfileScreen() {
   const insets = useSafeAreaInsets();
+  const hideFooter = useKeyboardVisible();
   const { showAlert, modal: alertModal } = useAppAlert();
   const { profile, token, updateProfile, logout, uploadProfilePhoto } =
     useAuth();
@@ -92,6 +96,7 @@ export default function CompleteProfileScreen() {
   );
   const [contactsOn, setContactsOn] = useState(false);
   const [pushOn, setPushOn] = useState(false);
+  const [notifSettingsPrompt, setNotifSettingsPrompt] = useState(false);
   const [locationOn, setLocationOn] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -302,9 +307,14 @@ export default function CompleteProfileScreen() {
       return;
     }
     setPushOn(true);
-    const granted = await requestPushPermission();
+    const { granted, canAskAgain } = await requestPushPermissionDetailed();
     if (!granted) {
       setPushOn(false);
+      if (!canAskAgain) {
+        // iOS/Android won't show the prompt again; only Settings can turn this on.
+        setNotifSettingsPrompt(true);
+        return;
+      }
       showAlert(
         "Notifications are optional",
         "You can turn them on later in Settings. We only send things that actually matter to you — never spam.",
@@ -397,6 +407,7 @@ export default function CompleteProfileScreen() {
       <ScrollView
         contentContainerStyle={styles.scroll}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
       >
         <FadeInUp replayKey={step}>
@@ -440,6 +451,8 @@ export default function CompleteProfileScreen() {
                 }}
                 autoCapitalize="none"
                 autoCorrect={false}
+                returnKeyType="done"
+                onSubmitEditing={() => void handleNext()}
                 icon={<AtSignIcon size={18} color="#999" />}
                 error={usernameError}
                 containerStyle={styles.fieldGap}
@@ -544,6 +557,7 @@ export default function CompleteProfileScreen() {
         </FadeInUp>
       </ScrollView>
 
+      {hideFooter ? null : (
       <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
         {step === "interests" || step === "photo" ? (
           <Pressable onPress={() => void handleSkip()} disabled={loading}>
@@ -568,6 +582,23 @@ export default function CompleteProfileScreen() {
           />
         )}
       </View>
+      )}
+      <AppConfirmModal
+        visible={notifSettingsPrompt}
+        title="Notifications are off"
+        message="Notifications are blocked for StudySpotr on this phone. Turn them on in Settings, then come back and flip this on."
+        onCancel={() => setNotifSettingsPrompt(false)}
+        actions={[
+          {
+            label: "Open Settings",
+            onPress: () => {
+              setNotifSettingsPrompt(false);
+              void Linking.openSettings();
+            },
+          },
+          { label: "Not now", variant: "secondary", onPress: () => setNotifSettingsPrompt(false) },
+        ]}
+      />
       {alertModal}
     </KeyboardAvoidingView>
   );

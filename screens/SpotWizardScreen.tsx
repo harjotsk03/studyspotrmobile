@@ -160,13 +160,13 @@ export const TABLES_CHOICES: VibeChoice[] = [
   },
 ];
 
-function pickChipOption(raw: unknown, options: readonly string[], fallback: string): string {
+export function pickChipOption(raw: unknown, options: readonly string[], fallback: string): string {
   const t = typeof raw === "string" ? raw.trim() : "";
   if (t && options.includes(t)) return t;
   return fallback;
 }
 
-function boolSpot(v: unknown, defaultValue: boolean): boolean {
+export function boolSpot(v: unknown, defaultValue: boolean): boolean {
   if (v === true || v === "true" || v === 1 || v === "1") return true;
   if (v === false || v === "false" || v === 0 || v === "0") return false;
   return defaultValue;

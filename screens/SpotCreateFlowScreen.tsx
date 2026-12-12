@@ -9,8 +9,8 @@
  *                from the camera roll (a photo is required).
  *   Review     – every section with its own Edit link, then publish.
  *
- * The original wizard (SpotWizardScreen) is untouched and still handles
- * editing spots; it is version A in the A/B test.
+ * The same screens also edit an existing spot (route "EditSpot"): the form
+ * is prefilled, photo/rating are skipped, and the last step saves changes.
  */
 import {
   ActivityIndicator,
@@ -30,6 +30,7 @@ import { type ComponentRef, type ReactNode, useCallback, useEffect, useMemo, use
 import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
 import MapView, { Marker } from "react-native-maps";
+import { captureRef } from "react-native-view-shot";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
   ArrowLeft,
@@ -54,6 +55,7 @@ import {
 } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Button from "../components/Button";
+import AppConfirmModal from "../components/AppConfirmModal";
 import FadeInUp from "../components/FadeInUp";
 import Input from "../components/Input";
 import SmoothProgressBar from "../components/SmoothProgressBar";
@@ -66,15 +68,22 @@ import {
   createSpotMultipart,
   fetchSpotById,
   SpotDuplicateError,
+  updateSpotMultipart,
 } from "../utils/spotsApi";
+import { getSpotCoordinates } from "../utils/getSpotCoordinates";
+import { getSpotTitle } from "../utils/getSpotTitle";
+import { isSpotAlwaysOpen } from "../utils/spotHours";
+import { useToast } from "../context/ToastContext";
 import { formatDistance, type PlaceSuggestion, searchPlaces } from "../utils/placeSearch";
 import {
   AmenityCard,
   asStudySpot,
+  boolSpot,
   formatGeocodedAddress,
   formatTimeLabel,
   LIGHTING_CHOICES,
   NOISE_CHOICES,
+  pickChipOption,
   TABLES_CHOICES,
   TimeSelectRow,
   VibePicker,
@@ -82,7 +91,7 @@ import {
 
 type Props = NativeStackScreenProps<
   SpotsStackParamList & Pick<RootStackParamList, "CreateSpot" | "SpotViewer">,
-  "CreateSpot"
+  "CreateSpot" | "EditSpot"
 >;
 
 type Coords = { latitude: number; longitude: number };
@@ -117,7 +126,14 @@ function placeNameFrom(result: Location.LocationGeocodedAddress | undefined): st
   return name === street ? "" : name;
 }
 
+const choiceValues = (c: { value: string }[]) => c.map((x) => x.value);
+
 export default function SpotCreateFlowScreen({ route, navigation }: Props) {
+  const isEdit = route.name === "EditSpot";
+  const editSpot: StudySpot | undefined =
+    route.name === "EditSpot" && route.params && "spot" in route.params ? route.params.spot : undefined;
+  const editCoords = useMemo(() => (editSpot ? getSpotCoordinates(editSpot) : null), [editSpot]);
+  const { showToast } = useToast();
   const insets = useSafeAreaInsets();
   const { profile, token } = useAuth();
   const { refetchSpots } = useSpots();
@@ -126,22 +142,24 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
 
   const startPin = useMemo<Coords | null>(() => {
-    const p = route.params;
+    if (isEdit) return editCoords;
+    const p = route.params as { latitude?: number; longitude?: number } | undefined;
     if (p && Number.isFinite(p.latitude) && Number.isFinite(p.longitude)) {
       return { latitude: Number(p.latitude), longitude: Number(p.longitude) };
     }
     return null;
-  }, [route.params]);
+  }, [route.params, isEdit, editCoords]);
 
   const [step, setStep] = useState(0);
   const [fromReview, setFromReview] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [publishing, setPublishing] = useState(false);
   const [created, setCreated] = useState<StudySpot | null>(null);
+  const [duplicateSpot, setDuplicateSpot] = useState<StudySpot | null>(null);
 
   // Step 1 · where
   const [pin, setPin] = useState<Coords | null>(startPin);
-  const [address, setAddress] = useState("");
+  const [address, setAddress] = useState(() => (typeof editSpot?.address === "string" ? editSpot.address : ""));
   const [locating, setLocating] = useState(false);
   const [query, setQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
@@ -149,31 +167,37 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
   const [placeSearching, setPlaceSearching] = useState(false);
   const [placeSearchFailed, setPlaceSearchFailed] = useState(false);
   const [nameSuggestion, setNameSuggestion] = useState("");
-  const [name, setName] = useState("");
+  const [name, setName] = useState(() => (editSpot ? getSpotTitle(editSpot) : ""));
   const [floor, setFloor] = useState("");
-  const [access, setAccess] = useState<AccessType>("public");
-  const [accessNote, setAccessNote] = useState("");
+  const [access, setAccess] = useState<AccessType>(() => (editSpot?.access_type === "private" ? "private" : "public"));
+  const [accessNote, setAccessNote] = useState(() => (typeof editSpot?.access_note === "string" ? editSpot.access_note : ""));
 
   // Step 2 · vibe
-  const [noise, setNoise] = useState("Moderate");
-  const [lighting, setLighting] = useState("Moderate");
-  const [tables, setTables] = useState("Enough");
-  const [wifi, setWifi] = useState(true);
-  const [outlets, setOutlets] = useState(true);
-  const [foodDrink, setFoodDrink] = useState(false);
-  const [whiteboards, setWhiteboards] = useState(false);
-  const [groupWork, setGroupWork] = useState(false);
-  const [description, setDescription] = useState("");
+  const [noise, setNoise] = useState(() => pickChipOption(editSpot?.noice_level ?? editSpot?.noise_level, choiceValues(NOISE_CHOICES), "Moderate"));
+  const [lighting, setLighting] = useState(() => pickChipOption(editSpot?.lighting, choiceValues(LIGHTING_CHOICES), "Moderate"));
+  const [tables, setTables] = useState(() => pickChipOption(editSpot?.tables, choiceValues(TABLES_CHOICES), "Enough"));
+  const [wifi, setWifi] = useState(() => boolSpot(editSpot?.wifi_available, true));
+  const [outlets, setOutlets] = useState(() => boolSpot(editSpot?.outlets_available, true));
+  const [foodDrink, setFoodDrink] = useState(() => boolSpot(editSpot?.food_drink_allowed, false));
+  const [whiteboards, setWhiteboards] = useState(() => boolSpot(editSpot?.whiteboards_available, false));
+  const [groupWork, setGroupWork] = useState(() => boolSpot(editSpot?.group_work_friendly, false));
+  const [description, setDescription] = useState(() => (typeof editSpot?.description === "string" ? editSpot.description : ""));
 
   // Step 3 · hours & photo
-  const [hoursMode, setHoursMode] = useState<HoursMode>("unsure");
-  const [openTime, setOpenTime] = useState("08:00");
-  const [closeTime, setCloseTime] = useState("22:00");
+  const [hoursMode, setHoursMode] = useState<HoursMode>(() =>
+    isSpotAlwaysOpen(editSpot)
+      ? "always"
+      : typeof editSpot?.open_time === "string" && editSpot.open_time.trim() && typeof editSpot?.close_time === "string" && editSpot.close_time.trim()
+        ? "set"
+        : "unsure",
+  );
+  const [openTime, setOpenTime] = useState(() => (typeof editSpot?.open_time === "string" && editSpot.open_time.trim() ? editSpot.open_time.trim() : "08:00"));
+  const [closeTime, setCloseTime] = useState(() => (typeof editSpot?.close_time === "string" && editSpot.close_time.trim() ? editSpot.close_time.trim() : "22:00"));
   const [hoursPicker, setHoursPicker] = useState<"open" | "close" | null>(null);
   const [photo, setPhoto] = useState<Photo | null>(null);
-  const [coverOpen, setCoverOpen] = useState(false);
-  const [makingCover, setMakingCover] = useState(false);
-  const coverMapRef = useRef<MapView | null>(null);
+  // Snapshot of the step-1 map (as the user saw it, pin included), captured when leaving step 1.
+  const mapCaptureRef = useRef<ComponentRef<typeof View> | null>(null);
+  const [mapSnapshotUri, setMapSnapshotUri] = useState<string | null>(null);
   const [rating, setRating] = useState(0);
   const [review, setReview] = useState("");
 
@@ -255,6 +279,7 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
 
   // Start from the long-pressed point, or from where the user is right now.
   useEffect(() => {
+    if (isEdit) return;
     const t = setTimeout(() => {
       if (startPin) void placePin(startPin);
       else void useMyLocation(true);
@@ -378,19 +403,13 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
     }
   };
 
-  const useMapCover = async () => {
-    if (!coverMapRef.current) return;
-    setMakingCover(true);
-    try {
-      const uri = await coverMapRef.current.takeSnapshot({ format: "jpg", quality: 0.9, result: "file" });
-      setPhoto({ kind: "map", uri });
-      setCoverOpen(false);
-      clearError("photo");
-    } catch {
-      Alert.alert("Couldn't make the map cover", "Try again, or add a photo of your own.");
-    } finally {
-      setMakingCover(false);
+  const useMapCover = () => {
+    if (!mapSnapshotUri) {
+      Alert.alert("Couldn't make the map cover", "Go back, re-drop your pin, and try again, or add a photo of your own.");
+      return;
     }
+    setPhoto({ kind: "map", uri: mapSnapshotUri });
+    clearError("photo");
   };
 
   const photoUri = photo ? (photo.kind === "own" ? photo.asset.uri : photo.uri) : null;
@@ -404,7 +423,7 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
       if (!name.trim()) next.name = "Give it a name";
       if (access === "private" && !accessNote.trim()) next.accessNote = "Say who can get in";
     }
-    if (s === 2) {
+    if (s === 2 && !isEdit) {
       if (!photo) next.photo = "Add a photo";
       if (rating < 1) next.rating = "Tap a star";
     }
@@ -416,12 +435,21 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
     return true;
   };
 
-  const goNext = () => {
+  const goNext = async () => {
     if (step === FORM_STEPS) {
-      void publish();
+      void publish(false);
       return;
     }
     if (!validate(step)) return;
+    if (!isEdit && step === 0 && pin && Platform.OS !== "web" && mapCaptureRef.current) {
+      try {
+        // Screenshot of the step-1 map exactly as shown (same style, pin, zoom).
+        const uri = await captureRef(mapCaptureRef, { format: "jpg", quality: 0.92, result: "tmpfile" });
+        setMapSnapshotUri(uri);
+      } catch {
+        setMapSnapshotUri(null);
+      }
+    }
     if (fromReview) {
       setFromReview(false);
       setStep(FORM_STEPS);
@@ -454,10 +482,57 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
     else navigation.replace("SpotViewer", { spot });
   };
 
+  const editExisting = (spot: StudySpot) => {
+    const names = navigation.getState()?.routeNames ?? [];
+    if (names.includes("EditSpot")) navigation.replace("EditSpot", { spot });
+    else navigation.replace("SpotViewer", { spot });
+  };
+
   // ── Publish ────────────────────────────────────────────────────────────
-  const publish = async () => {
+  const publish = async (allowDuplicate = false) => {
     if (!user?.id) {
       Alert.alert("Sign in", "You need an account to add a spot.");
+      return;
+    }
+    if (isEdit) {
+      if (!validate(0) || !pin || !editSpot?.id) return;
+      setPublishing(true);
+      try {
+        await updateSpotMultipart(
+          {
+            spot_id: editSpot.id,
+            user_id: user.id,
+            created_by_id: user.id,
+            name: fullName,
+            description: description.trim(),
+            address: address.trim(),
+            latitude: pin.latitude,
+            longitude: pin.longitude,
+            access_type: access,
+            access_note: access === "private" ? accessNote.trim() : null,
+            noice_level: noise,
+            lighting,
+            tables,
+            food_drink_allowed: foodDrink,
+            wifi_available: wifi,
+            outlets_available: outlets,
+            whiteboards_available: whiteboards,
+            group_work_friendly: groupWork,
+            is_24_hours: hoursMode === "always",
+            open_time: hoursMode === "set" ? openTime : hoursMode === "always" ? "00:00" : null,
+            close_time: hoursMode === "set" ? closeTime : hoursMode === "always" ? "00:00" : null,
+          },
+          [],
+          token,
+        );
+        await refetchSpots().catch(() => {});
+        showToast("Spot updated");
+        navigation.goBack();
+      } catch (e) {
+        Alert.alert("Couldn't save your changes", e instanceof Error ? e.message : "Try again in a moment.");
+      } finally {
+        setPublishing(false);
+      }
       return;
     }
     if (!validate(0) || !validate(2) || !pin || !photo) return;
@@ -486,6 +561,7 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
       close_time: hoursMode === "set" ? closeTime : hoursMode === "always" ? "00:00" : null,
       rating,
       content: review.trim(),
+      ...(allowDuplicate ? { allow_duplicate: true } : {}),
     };
     const files: { uri: string; mimeType?: string | null; fileName?: string | null }[] = [];
     if (photo.kind === "own") {
@@ -510,14 +586,7 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
       if (e instanceof SpotDuplicateError) {
         const existing = e.duplicate.spot;
         const existingName = (typeof existing?.name === "string" && existing.name.trim()) || "This spot";
-        Alert.alert(
-          "Already on Study Spotr",
-          `${existingName} is already listed here. Want to open it instead?`,
-          [
-            { text: "Keep editing", style: "cancel" },
-            { text: "Open it", onPress: () => openSpot(existing as StudySpot) },
-          ],
-        );
+        setDuplicateSpot({ ...(existing as StudySpot), name: existingName });
         return;
       }
       Alert.alert("Couldn't add your spot", e instanceof Error ? e.message : "Try again in a moment.");
@@ -661,6 +730,7 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
               <Text style={styles.muted}>Map pinning works in the phone app.</Text>
             </View>
           ) : (
+            <View ref={mapCaptureRef} collapsable={false} style={StyleSheet.absoluteFill}>
             <MapView
               ref={mapRef}
               style={StyleSheet.absoluteFill}
@@ -668,6 +738,7 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
               showsUserLocation
               showsMyLocationButton={false}
               showsPointsOfInterests={false}
+                userInterfaceStyle="light"
               toolbarEnabled={false}
               rotateEnabled={false}
               pitchEnabled={false}
@@ -687,6 +758,7 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
                 </Marker>
               ) : null}
             </MapView>
+            </View>
           )}
           <View style={styles.mapHint} pointerEvents="none">
             <Text style={styles.mapHintText}>
@@ -858,6 +930,8 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
           </Text>
         )}
 
+        {isEdit ? null : (
+          <>
         <View style={[styles.labelRow, styles.gapLg]}>
           <Text style={styles.label}>Photo</Text>
           {errors.photo ? <Text style={styles.errorInline}>{errors.photo}</Text> : null}
@@ -872,42 +946,6 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
             ) : null}
             <Pressable style={styles.photoChange} onPress={() => setPhoto(null)} hitSlop={8}>
               <X size={16} color="#fff" strokeWidth={2.6} />
-            </Pressable>
-          </View>
-        ) : coverOpen && pin ? (
-          <View style={styles.coverCard}>
-            <View style={styles.coverMap}>
-              <MapView
-                ref={coverMapRef}
-                style={StyleSheet.absoluteFill}
-                initialRegion={{ ...pin, latitudeDelta: 0.003, longitudeDelta: 0.003 }}
-                scrollEnabled={false}
-                zoomEnabled={false}
-                rotateEnabled={false}
-                pitchEnabled={false}
-                showsPointsOfInterests
-                toolbarEnabled={false}
-              >
-                <Marker coordinate={pin} anchor={{ x: 0.5, y: 1 }}>
-                  <View style={styles.pin}>
-                    <MapPin color="#fff" size={20} strokeWidth={2.4} />
-                  </View>
-                </Marker>
-              </MapView>
-            </View>
-            <Text style={styles.coverText}>
-              Not there right now? Use the map as the cover, and you or anyone else can add a real photo later.
-            </Text>
-            <Button
-              label="Use this map cover"
-              fullWidth
-              loading={makingCover}
-              disabled={makingCover}
-              icon={<MapIcon size={16} color="#fff" />}
-              onPress={() => void useMapCover()}
-            />
-            <Pressable onPress={() => setCoverOpen(false)} hitSlop={8} style={styles.coverBack}>
-              <Text style={styles.coverBackText}>Back to photo options</Text>
             </Pressable>
           </View>
         ) : (
@@ -925,7 +963,7 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
                 Icon={MapIcon}
                 title="Use a map cover for now"
                 subtitle="Not at the spot? Add a real photo later"
-                onPress={() => setCoverOpen(true)}
+                onPress={useMapCover}
                 last
               />
             ) : null}
@@ -960,6 +998,8 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
           placeholder="What's it like to study here?"
           containerStyle={styles.gap}
         />
+          </>
+        )}
       </>
     );
   } else {
@@ -978,9 +1018,12 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
           : "Not sure yet";
     body = (
       <>
-        {photoUri ? (
+        {(isEdit ? (typeof editSpot?.image_url === "string" ? editSpot.image_url : null) : photoUri) ? (
           <View style={styles.reviewHero}>
-            <Image source={{ uri: photoUri }} style={styles.reviewHeroImage} />
+            <Image
+              source={{ uri: (isEdit ? (editSpot?.image_url as string) : photoUri) as string }}
+              style={styles.reviewHeroImage}
+            />
           </View>
         ) : null}
         <ReviewCard title="Where" onEdit={() => editSection(0)}>
@@ -1003,33 +1046,79 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
           </View>
           {description.trim() ? <Text style={[styles.reviewSub, styles.gapSm]}>{description.trim()}</Text> : null}
         </ReviewCard>
-        <ReviewCard title="Hours, photo and rating" onEdit={() => editSection(2)}>
+        <ReviewCard title={isEdit ? "Hours" : "Hours, photo and rating"} onEdit={() => editSection(2)}>
           <Text style={styles.reviewMain}>{hoursText}</Text>
-          <View style={[styles.stars, styles.gapSm]}>
-            {[1, 2, 3, 4, 5].map((n) => (
-              <Star key={n} size={18} color={n <= rating ? Colors.accent : "#ccc"} fill={n <= rating ? Colors.accent : "transparent"} />
-            ))}
-          </View>
-          {review.trim() ? <Text style={styles.reviewSub}>"{review.trim()}"</Text> : null}
+          {isEdit ? null : (
+            <>
+              <View style={[styles.stars, styles.gapSm]}>
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <Star key={n} size={18} color={n <= rating ? Colors.accent : "#ccc"} fill={n <= rating ? Colors.accent : "transparent"} />
+                ))}
+              </View>
+              {review.trim() ? <Text style={styles.reviewSub}>"{review.trim()}"</Text> : null}
+            </>
+          )}
         </ReviewCard>
       </>
     );
   }
 
-  const copy = STEP_COPY[step];
+  const copy =
+    isEdit && step === 2
+      ? { title: "Hours", subtitle: "When is it open? Leave it if you're not sure." }
+      : isEdit && step === FORM_STEPS
+        ? { title: "Look good?", subtitle: "Tap Edit on anything you want to change, then save." }
+        : STEP_COPY[step];
   const progress = Math.min(1, (step + 1) / (FORM_STEPS + 1));
   const continueLabel =
-    step === FORM_STEPS ? "Publish spot" : fromReview ? "Save and review" : step === FORM_STEPS - 1 ? "Review" : "Continue";
+    step === FORM_STEPS ? (isEdit ? "Save changes" : "Publish spot") : fromReview ? "Save and review" : step === FORM_STEPS - 1 ? "Review" : "Continue";
 
   return (
     <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <AppConfirmModal
+        visible={!!duplicateSpot}
+        title="Already on Study Spotr"
+        message={`${duplicateSpot?.name ?? "This spot"} is already listed here. You can view it, edit it, or add yours anyway.`}
+        onCancel={() => setDuplicateSpot(null)}
+        actions={[
+          {
+            label: "View spot",
+            onPress: () => {
+              const spot = duplicateSpot;
+              setDuplicateSpot(null);
+              if (spot) openSpot(spot);
+            },
+          },
+          ...(duplicateSpot?.created_by_id && duplicateSpot.created_by_id === user?.id
+            ? [
+                {
+                  label: "Edit spot",
+                  variant: "secondary" as const,
+                  onPress: () => {
+                    const spot = duplicateSpot;
+                    setDuplicateSpot(null);
+                    if (spot) editExisting(spot);
+                  },
+                },
+              ]
+            : []),
+          {
+            label: "Create anyway",
+            variant: "secondary" as const,
+            onPress: () => {
+              setDuplicateSpot(null);
+              void publish(true);
+            },
+          },
+        ]}
+      />
       <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
         <View style={styles.headerRow}>
           <Pressable onPress={goBack} disabled={publishing} style={styles.backCircle} accessibilityRole="button" accessibilityLabel={step === 0 ? "Cancel" : "Back"}>
             <ArrowLeft size={20} color={Colors.dark} strokeWidth={2.4} />
           </Pressable>
           <View style={styles.headerCenter}>
-            <Text style={styles.headerTitle}>Add a spot</Text>
+            <Text style={styles.headerTitle}>{isEdit ? "Edit spot" : "Add a spot"}</Text>
             <Text style={styles.headerStep}>
               {step < FORM_STEPS ? `Step ${step + 1} of ${FORM_STEPS}` : "Final check"}
             </Text>
@@ -1304,7 +1393,18 @@ const styles = StyleSheet.create({
   },
   coverTagText: { fontFamily: Fonts.instrument.medium, fontSize: 11, color: "#fff" },
   coverCard: { backgroundColor: "#fff", borderRadius: 18, padding: 12, gap: 12, borderWidth: 1, borderColor: "#E6E6E6" },
-  coverMap: { height: 170, borderRadius: 14, overflow: "hidden", backgroundColor: "#EAEAEA" },
+  coverMap: { height: MAP_HEIGHT, borderRadius: 14, overflow: "hidden", backgroundColor: "#EAEAEA" },
+  // Shadow-free pin: shadows/elevation render as a black box in map snapshots.
+  coverPin: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: Colors.accent,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 3,
+    borderColor: "#fff",
+  },
   coverText: { fontFamily: Fonts.instrument.regular, fontSize: 14, color: "#555", lineHeight: 19 },
   coverBack: { alignSelf: "center", paddingVertical: 4 },
   coverBackText: { fontFamily: Fonts.gabarito.medium, fontSize: 14, color: Colors.primary },

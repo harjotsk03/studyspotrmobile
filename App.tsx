@@ -39,7 +39,6 @@ import {
 } from "./context/NotificationsContext";
 import { ChatUnreadProvider } from "./context/ChatUnreadContext";
 import { FeedInteractionsProvider } from "./context/FeedInteractionsContext";
-import { SearchStateProvider } from "./context/SearchStateContext";
 import { SpotsProvider, useSpots } from "./context/SpotsContext";
 import {
   FeedActivityProvider,
@@ -78,7 +77,6 @@ import FriendRequestsScreen from "./screens/FriendRequestsScreen";
 import MessagesScreen from "./screens/MessagesScreen";
 import ChatThreadScreen from "./screens/ChatThreadScreen";
 import PublicProfileScreen from "./screens/PublicProfileScreen";
-import SearchDropdown from "./components/SearchDropdown";
 import SpotsScreen from "./screens/SpotsScreen";
 import SpotDetailScreen from "./screens/SpotDetailScreen";
 import SpotWizardScreen from "./screens/SpotWizardScreen";
@@ -190,7 +188,7 @@ function SpotsStackScreen() {
       <SpotsStack.Screen name="SpotsHome" component={SpotsScreen} />
       <SpotsStack.Screen name="SpotDetail" component={SpotDetailScreen} />
       <SpotsStack.Screen name="CreateSpot" component={SpotCreateFlowScreen} />
-      <SpotsStack.Screen name="EditSpot" component={SpotWizardScreen} />
+      <SpotsStack.Screen name="EditSpot" component={SpotCreateFlowScreen} />
     </SpotsStack.Navigator>
   );
 }
@@ -502,7 +500,6 @@ export default function App() {
         <NotificationsProvider>
           <ChatUnreadProvider>
           <FeedInteractionsProvider>
-            <SearchStateProvider>
               <SpotsProvider>
                 <CommunityCacheProvider>
                   <FeedActivityProvider>
@@ -514,14 +511,12 @@ export default function App() {
                             <AppContent />
                           </ToastProvider>
                           <PushNotificationBridge />
-                          <SearchDropdown />
                         </NavigationContainer>
                       </SafeAreaProvider>
                     </FullScreenOverlayProvider>
                   </FeedActivityProvider>
                 </CommunityCacheProvider>
               </SpotsProvider>
-            </SearchStateProvider>
           </FeedInteractionsProvider>
           </ChatUnreadProvider>
         </NotificationsProvider>

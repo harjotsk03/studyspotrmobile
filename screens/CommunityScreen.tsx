@@ -22,6 +22,7 @@ import { useCommunityCache } from "../context/CommunityCacheContext";
 import Button from "../components/Button";
 import CommunityCard from "../components/CommunityCard";
 import Input from "../components/Input";
+import UsersSearch from "../components/Search/UsersSearch";
 import TopNav from "../components/TopNav";
 import {
   SkeletonBox,
@@ -266,7 +267,7 @@ export default function CommunityScreen() {
   const [visibilityFilter, setVisibilityFilter] = useState<
     "all" | "public" | "private"
   >("all");
-  const [activeTab, setActiveTab] = useState<"communities" | "events">(
+  const [activeTab, setActiveTab] = useState<"communities" | "events" | "people">(
     "communities",
   );
 
@@ -282,7 +283,7 @@ export default function CommunityScreen() {
 
   useEffect(() => {
     Animated.spring(tabAnim, {
-      toValue: activeTab === "events" ? 1 : 0,
+      toValue: activeTab === "people" ? 2 : activeTab === "events" ? 1 : 0,
       useNativeDriver: false,
       bounciness: 4,
       speed: 16,
@@ -481,7 +482,9 @@ export default function CommunityScreen() {
   }, [openEventId, openEventNonce, token]);
 
   const onRefresh = () => {
-    if (activeTab === "communities") {
+    if (activeTab === "people") {
+      return;
+    } else if (activeTab === "communities") {
       void fetchCommunities(true);
     } else {
       void fetchEvents(true);
@@ -577,21 +580,25 @@ export default function CommunityScreen() {
           // pill translates by exactly one tab + gap when switching to
           // Events. Computed inline so changes to the wrap's measured
           // width re-derive cleanly without an extra memo.
-          const tabWidth = Math.max(0, (tabSwitchInnerWidth - 4) / 2);
+          const tabWidth = Math.max(0, (tabSwitchInnerWidth - 8) / 3);
           const pillTranslateX = tabAnim.interpolate({
-            inputRange: [0, 1],
-            outputRange: [0, tabWidth + 4],
+            inputRange: [0, 1, 2],
+            outputRange: [0, tabWidth + 4, (tabWidth + 4) * 2],
           });
           // Cross-fade the two labels' colors so the text on the
           // newly-active side fades to white as the pill slides under it,
           // rather than snapping the moment the user taps.
           const communitiesColor = tabAnim.interpolate({
-            inputRange: [0, 1],
-            outputRange: ["#ffffff", Colors.dark],
+            inputRange: [0, 1, 2],
+            outputRange: ["#ffffff", Colors.dark, Colors.dark],
           });
           const eventsColor = tabAnim.interpolate({
-            inputRange: [0, 1],
-            outputRange: [Colors.dark, "#ffffff"],
+            inputRange: [0, 1, 2],
+            outputRange: [Colors.dark, "#ffffff", Colors.dark],
+          });
+          const peopleColor = tabAnim.interpolate({
+            inputRange: [0, 1, 2],
+            outputRange: [Colors.dark, Colors.dark, "#ffffff"],
           });
 
           return (
@@ -631,6 +638,16 @@ export default function CommunityScreen() {
                   style={[styles.tabSwitchTx, { color: eventsColor }]}
                 >
                   Events
+                </Animated.Text>
+              </Pressable>
+              <Pressable
+                style={styles.tabSwitchBtn}
+                onPress={() => setActiveTab("people")}
+              >
+                <Animated.Text
+                  style={[styles.tabSwitchTx, { color: peopleColor }]}
+                >
+                  People
                 </Animated.Text>
               </Pressable>
             </View>
@@ -745,6 +762,13 @@ export default function CommunityScreen() {
                 }
               />
             ))}
+          </View>
+        ) : activeTab === "people" ? (
+          <View style={styles.communitiesContainer}>
+            <View style={styles.sectionTitleRow}>
+              <Text style={styles.sectionTitle}>Find People</Text>
+            </View>
+            <UsersSearch />
           </View>
         ) : (
           <View style={styles.communitiesContainer}>

@@ -1,7 +1,6 @@
 import { Search } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  FlatList,
   Image,
   Pressable,
   StyleSheet,
@@ -151,13 +150,19 @@ export default function UsersSearch() {
         SEARCH_CACHE.set(cacheKey, nextResults);
         setResults(nextResults);
       } catch (error: any) {
-        if (error?.name === "AbortError") {
+        // Superseded by a newer keystroke; some fetch impls don't name this
+        // error "AbortError", so check the signal and message too.
+        if (
+          controller.signal.aborted ||
+          error?.name === "AbortError" ||
+          /cancel|abort/i.test(String(error?.message))
+        ) {
           return;
         }
 
         setSearchError(error?.message ?? "Failed to search users.");
       } finally {
-        setIsSearching(false);
+        if (activeControllerRef.current === controller) setIsSearching(false);
       }
     }, SEARCH_DEBOUNCE_MS);
 
@@ -251,14 +256,8 @@ export default function UsersSearch() {
         </View>
       ) : null}
 
-      {!isSearching && <FlatList
-        data={displayResults}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.listContent}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        showsVerticalScrollIndicator={false}
-        renderItem={({ item }) => {
+      {!isSearching && <View style={styles.listContent}>
+        {displayResults.map((item) => {
           const displayName = getDisplayName(item);
           const subtext = getSubtext(item);
           const status = item.friend_status;
@@ -273,7 +272,7 @@ export default function UsersSearch() {
                 : undefined;
 
           return (
-            <View style={styles.resultRow}>
+            <View key={item.id} style={styles.resultRow}>
               <Pressable
                 style={styles.resultLeft}
                 onPress={() =>
@@ -317,21 +316,15 @@ export default function UsersSearch() {
               />
             </View>
           );
-        }}
-      />}
+        })}
+      </View>}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Colors.light,
-  },
-  content: {
-    paddingHorizontal: 20,
-    marginTop: 6,
-  },
+  container: {},
+  content: {},
   helperText: {
     marginTop: 10,
     fontFamily: Fonts.instrument.regular,
@@ -349,7 +342,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    paddingHorizontal: 20,
     paddingTop: 18,
   },
   stateText: {
@@ -358,9 +350,8 @@ const styles = StyleSheet.create({
     color: "#777",
   },
   listContent: {
-    paddingHorizontal: 20,
-    paddingTop: 14,
-    paddingBottom: 36,
+    paddingTop: 6,
+    paddingBottom: 12,
   },
   resultRow: {
     flexDirection: "row",

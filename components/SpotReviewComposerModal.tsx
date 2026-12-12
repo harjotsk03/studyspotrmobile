@@ -23,6 +23,7 @@ import { SkeletonBox } from "./Skeleton";
 import { Colors } from "../constants/Colors";
 import { Fonts } from "../constants/Fonts";
 import { useAuth, type UserProfileData } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
 import {
   createReviewMultipart,
   updateReviewMultipart,
@@ -44,6 +45,8 @@ type Props = {
   spotName?: string;
   /** Required when mode === "edit". */
   review?: SpotReview | null;
+  /** Spot creator editing their original review: the last photo can't be removed. */
+  keepOnePhoto?: boolean;
   currentUser?: UserProfileData | null;
   onClose: () => void;
   onSuccess: () => void | Promise<void>;
@@ -66,6 +69,7 @@ export default function SpotReviewComposerModal({
   spotId,
   spotName,
   review,
+  keepOnePhoto = false,
   currentUser,
   onClose,
   onSuccess,
@@ -126,6 +130,8 @@ export default function SpotReviewComposerModal({
       return next;
     });
   };
+
+  const { showToast: showAppToast } = useToast();
 
   const showToast = () => {
     toastAnimRef.current?.stop();
@@ -254,12 +260,24 @@ export default function SpotReviewComposerModal({
   };
 
   const removeNew = (idx: number) => {
+    if (mustKeepPhoto && displayedExisting.length + newImages.length <= 1) {
+      Alert.alert("Keep a photo", "Your original review needs at least one photo.");
+      return;
+    }
     const uri = newImages[idx]?.uri;
     if (uri) markUriLoaded(uri);
     setNewImages((p) => p.filter((_, j) => j !== idx));
   };
 
+  // With keepOnePhoto, a review that started with a photo must always end with at least one.
+  const mustKeepPhoto = keepOnePhoto && mode === "edit" && existingUrlsInitial.length > 0;
+  const canRemoveExisting = !mustKeepPhoto || displayedExisting.length + newImages.length > 1;
+
   const markExistingRemoved = (url: string) => {
+    if (!canRemoveExisting) {
+      Alert.alert("Keep a photo", "Your original review needs at least one photo. Add a new one first if you want to swap it.");
+      return;
+    }
     setRemovedUrls((p) => (p.includes(url) ? p : [...p, url]));
   };
 
@@ -272,6 +290,11 @@ export default function SpotReviewComposerModal({
     const body = content.trim();
     if (body.length < 4) {
       Alert.alert("Review", "Please write at least a short review.");
+      return;
+    }
+
+    if (mustKeepPhoto && displayedExisting.length + newImages.length < 1) {
+      Alert.alert("Keep a photo", "Your original review needs at least one photo.");
       return;
     }
 
@@ -313,6 +336,7 @@ export default function SpotReviewComposerModal({
       }
       await onSuccess();
       onClose();
+      showAppToast(mode === "create" ? "Review posted" : "Review updated");
     } catch (e) {
       Alert.alert("Couldn't save review", e instanceof Error ? e.message : "Something went wrong.");
     } finally {
@@ -411,9 +435,11 @@ export default function SpotReviewComposerModal({
                     {displayedExisting.map((url) => (
                       <View key={url} style={styles.thumbBox}>
                         <Image source={{ uri: url }} style={styles.thumbImg} resizeMode="cover" />
-                        <Pressable style={styles.removeFab} onPress={() => markExistingRemoved(url)}>
-                          <X size={14} color="#fff" strokeWidth={3} />
-                        </Pressable>
+                        {canRemoveExisting ? (
+                          <Pressable style={styles.removeFab} onPress={() => markExistingRemoved(url)}>
+                            <X size={14} color="#fff" strokeWidth={3} />
+                          </Pressable>
+                        ) : null}
                       </View>
                     ))}
                   </View>

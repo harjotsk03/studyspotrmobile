@@ -96,23 +96,31 @@ export function subscribeToPushResponses() {
   return () => received.remove();
 }
 
-export async function requestPushPermission() {
+export async function requestPushPermissionDetailed(): Promise<{
+  granted: boolean;
+  /** False once the OS has stopped showing the prompt; only Settings can change it then. */
+  canAskAgain: boolean;
+}> {
   if (Platform.OS === "web") {
-    return false;
+    return { granted: false, canAskAgain: false };
   }
 
   try {
-    const existing = await Notifications.getPermissionsAsync();
-    let status = existing.status;
-    if (status !== "granted") {
-      const requested = await Notifications.requestPermissionsAsync();
-      status = requested.status;
+    let current = await Notifications.getPermissionsAsync();
+    if (current.status !== "granted" && current.canAskAgain !== false) {
+      current = await Notifications.requestPermissionsAsync({
+        ios: { allowAlert: true, allowBadge: true, allowSound: true },
+      });
     }
-    return status === "granted";
+    return { granted: current.status === "granted", canAskAgain: current.canAskAgain !== false };
   } catch (error) {
     console.warn("Push permission request failed:", error);
-    return false;
+    return { granted: false, canAskAgain: true };
   }
+}
+
+export async function requestPushPermission() {
+  return (await requestPushPermissionDetailed()).granted;
 }
 
 export async function registerPushNotifications(accessToken: string) {

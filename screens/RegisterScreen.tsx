@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useKeyboardVisible } from "../utils/useKeyboardVisible";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -209,6 +210,9 @@ export default function RegisterScreen() {
     }
   };
 
+  // Keep the footer (button, legal, login link) from riding up above the keyboard.
+  const hideFooter = useKeyboardVisible();
+
   const handleBack = () => {
     if (step > 0) {
       setStep(step - 1);
@@ -241,6 +245,7 @@ export default function RegisterScreen() {
       <ScrollView
         contentContainerStyle={styles.scroll}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
       >
         <FadeInUp replayKey={step}>
@@ -283,6 +288,8 @@ export default function RegisterScreen() {
                 autoCapitalize="none"
                 keyboardType="email-address"
                 autoComplete="email"
+                returnKeyType="done"
+                onSubmitEditing={handleNext}
                 error={emailError}
                 containerStyle={styles.fieldGap}
               />
@@ -354,6 +361,8 @@ export default function RegisterScreen() {
                 }}
                 secureTextEntry={!showPasswords}
                 autoComplete="new-password"
+                returnKeyType="done"
+                onSubmitEditing={handleNext}
                 rightIcon={passwordVisibilityToggle}
                 error={confirmError}
                 containerStyle={styles.fieldGap}
@@ -363,6 +372,7 @@ export default function RegisterScreen() {
         </FadeInUp>
       </ScrollView>
 
+      {hideFooter ? null : (
       <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
         <Button
           label={step === TOTAL_STEPS - 1 ? "Create Account" : "Continue"}
@@ -386,6 +396,7 @@ export default function RegisterScreen() {
           </Text>
         </TouchableOpacity>
       </View>
+      )}
       {legalModal}
       {alertModal}
     </KeyboardAvoidingView>

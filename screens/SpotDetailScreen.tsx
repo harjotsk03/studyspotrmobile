@@ -821,13 +821,18 @@ export default function SpotDetailScreen({ route, navigation }: Props) {
           label: "Edit review",
           onPress: () => openComposerEdit(reviewMenuReview),
         },
-        {
-          key: "delete",
-          icon: Trash2,
-          label: "Delete review",
-          destructive: true,
-          onPress: () => setConfirmDeleteReview(reviewMenuReview),
-        },
+        // The person who created the spot can edit their original review but never delete it.
+        ...(isSpotOwner
+          ? []
+          : [
+              {
+                key: "delete",
+                icon: Trash2,
+                label: "Delete review",
+                destructive: true,
+                onPress: () => setConfirmDeleteReview(reviewMenuReview),
+              },
+            ]),
       ]
     : [];
 
@@ -1431,6 +1436,7 @@ export default function SpotDetailScreen({ route, navigation }: Props) {
         spotId={spotId}
         spotName={title}
         review={editingReview ?? undefined}
+        keepOnePhoto={isSpotOwner}
         currentUser={user ?? null}
         onClose={() => setComposerOpen(false)}
         onSuccess={async () => {
