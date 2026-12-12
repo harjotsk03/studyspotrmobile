@@ -12,7 +12,6 @@ import {
   Keyboard,
   Platform,
   Pressable,
-  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -23,6 +22,7 @@ import {
 } from "react-native";
 import MapView, { Marker, type Region } from "react-native-maps";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import SpotBoard from "../components/SpotBoard";
 import SpotCard from "../components/SpotCard";
 import SpotFiltersModal, {
   DEFAULT_SPOT_FILTERS,
@@ -136,10 +136,6 @@ export default function SpotsScreen() {
   const tabBarHeight = useBottomTabBarHeight();
   const { width } = useWindowDimensions();
   const mapRef = useRef<MapView | null>(null);
-  // Ref to the list-view FlatList so we can scroll it back to the top when
-  // filters change. The ref object itself is stable across renders so it
-  // safely lives inside the `listLayer` useMemo below.
-  const listRef = useRef<FlatList<StudySpot> | null>(null);
   const carouselRef = useRef<FlatList<StudySpot> | null>(null);
   // Skip the very first render so the camera-fit / scroll-to-top effect
   // only fires on subsequent filter mutations.
@@ -195,7 +191,7 @@ export default function SpotsScreen() {
   const [isMapCenteredOnUser, setIsMapCenteredOnUser] = useState(true);
   const silentRefreshInFlightRef = useRef(false);
 
-  // Same slider model as CommunityScreen: 0 = map, 1 = list.
+  // Same slider model as CommunityScreen: 0 = map, 1 = board.
   // JS driver because text color interpolation is JS-only.
   const tabAnim = useRef(new Animated.Value(0)).current;
   const [tabSwitchInnerWidth, setTabSwitchInnerWidth] = useState(0);
@@ -250,12 +246,12 @@ export default function SpotsScreen() {
   }, [filters.savedOnly, refreshSavedSpotIds]);
 
   // Animate the toggle pill whenever the effective mode changes.
-  // We use effective mode (not raw `viewMode`) so when search forces list
-  // mode, the control visuals stay truthful.
+  // We use effective mode (not raw `viewMode`) so when search forces the
+  // board, the control visuals stay truthful.
   useEffect(() => {
-    const forcedList = searchQuery.trim().length > 0;
+    const forcedBoard = searchQuery.trim().length > 0;
     Animated.spring(tabAnim, {
-      toValue: forcedList || viewMode === "list" ? 1 : 0,
+      toValue: forcedBoard || viewMode === "board" ? 1 : 0,
       useNativeDriver: false,
       bounciness: 4,
       speed: 16,
@@ -269,16 +265,18 @@ export default function SpotsScreen() {
 
   const trimmedQuery = searchQuery.trim().toLowerCase();
   const hasActiveSearch = trimmedQuery.length > 0;
-  const effectiveViewMode: SpotsViewMode = hasActiveSearch ? "list" : viewMode;
+  const effectiveViewMode: SpotsViewMode =
+    hasActiveSearch ? "board" : viewMode;
   const activeFilterCount = countActiveFilters(filters);
 
   useEffect(() => {
     const previousTrimmed = previousSearchValue.current.trim();
-    if (!previousTrimmed && trimmedQuery) {
-      setViewMode("list");
+    // Search results show on the board, so typing from the map flips to it.
+    if (!previousTrimmed && trimmedQuery && viewMode === "map") {
+      setViewMode("board");
     }
     previousSearchValue.current = searchQuery;
-  }, [searchQuery, setViewMode, trimmedQuery]);
+  }, [searchQuery, setViewMode, trimmedQuery, viewMode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -391,7 +389,7 @@ export default function SpotsScreen() {
       setMarkerEpoch((n) => n + 1);
     }, []),
   );
-  // The map layer is hidden with display:none in list mode; when it comes
+  // The map layer is hidden with display:none in board mode; when it comes
   // back the native marker views are gone, so rebuild them the same way.
   useEffect(() => {
     if (effectiveViewMode === "map") setMarkerEpoch((n) => n + 1);
@@ -405,7 +403,7 @@ export default function SpotsScreen() {
   // useCallback so the captured reference is stable across renders.
   // The memoized `mapLayer` below has this in its deps array, so any time
   // `userLocation` actually changes we want a fresh closure — but on a
-  // map<->list toggle nothing in the deps changes and the layer is reused.
+  // map<->board toggle nothing in the deps changes and the layer is reused.
   const centerOnUserLocation = useCallback(() => {
     if (!userLocation || !mapRef.current) {
       return;
@@ -540,8 +538,7 @@ export default function SpotsScreen() {
   mapCarouselHeightRef.current = mapCarouselHeight;
 
   // React to filter changes:
-  //   • List view → smoothly scroll back to the top so the user lands on
-  //     the most relevant (closest / highest-rated) match after refining.
+  //   • Board view → re-lays itself out from the filtered spots.
   //   • Map view  → re-fit the camera around every filtered spot that
   //     sits within 50km of the user, so the new result set is fully
   //     visible without manual panning. User location is included in the
@@ -553,10 +550,8 @@ export default function SpotsScreen() {
       return;
     }
 
-    if (effectiveViewModeRef.current === "list") {
-      listRef.current?.scrollToOffset({ offset: 0, animated: true });
-      return;
-    }
+    // The board re-lays itself out from the filtered list; nothing to do.
+    if (effectiveViewModeRef.current !== "map") return;
 
     if (Platform.OS === "web") return;
     const ref = mapRef.current;
@@ -855,45 +850,6 @@ export default function SpotsScreen() {
     ],
   );
 
-  // Same idea for the list. Toggling map<->list does not invalidate this
-  // memo, so the FlatList and every visible SpotCard inside it are reused
-  // by reference and React performs zero reconciliation work on toggle.
-  const listLayer = useMemo(
-    () => (
-      <FlatList
-        ref={listRef}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        data={filteredSpots}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={[
-          styles.listContent,
-          { paddingBottom: tabBarHeight + 24 },
-        ]}
-        ItemSeparatorComponent={() => <View style={{ height: 12 }} />}
-        renderItem={({ item }) => renderSpotCard(item)}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => void handleManualRefresh()}
-            tintColor={Colors.primary}
-            colors={[Colors.primary]}
-          />
-        }
-        ListEmptyComponent={
-          <View style={styles.emptyListState}>
-            <Text style={styles.stateText}>
-              {filters.savedOnly
-                ? "No saved spots match these filters."
-                : "No spots match your search right now."}
-            </Text>
-          </View>
-        }
-      />
-    ),
-    [filteredSpots, filters.savedOnly, handleManualRefresh, refreshing, renderSpotCard, tabBarHeight],
-  );
-
   return (
     <View style={styles.screen}>
       <TopNav />
@@ -930,7 +886,7 @@ export default function SpotsScreen() {
               inputRange: [0, 1],
               outputRange: ["#ffffff", Colors.dark],
             });
-            const listTextColor = tabAnim.interpolate({
+            const boardTextColor = tabAnim.interpolate({
               inputRange: [0, 1],
               outputRange: [Colors.dark, "#ffffff"],
             });
@@ -966,12 +922,12 @@ export default function SpotsScreen() {
                 </Pressable>
                 <Pressable
                   style={styles.tabSwitchBtn}
-                  onPress={() => setViewMode("list")}
+                  onPress={() => setViewMode("board")}
                 >
                   <Animated.Text
-                    style={[styles.tabSwitchTx, { color: listTextColor }]}
+                    style={[styles.tabSwitchTx, { color: boardTextColor }]}
                   >
-                    List
+                    Board
                   </Animated.Text>
                 </Pressable>
               </View>
@@ -1094,14 +1050,29 @@ export default function SpotsScreen() {
               />
             </View>
           </View>
-          <View
-            style={[
-              StyleSheet.absoluteFill,
-              effectiveViewMode === "list" ? null : styles.hiddenLayer,
-            ]}
-          >
-            {listLayer}
-          </View>
+          {/* Board mounts only while it's open, so its floating tiles aren't
+              animating behind the map, and the drop-in replays
+              each time you switch to it. */}
+          {effectiveViewMode === "board" ? (
+            <View style={StyleSheet.absoluteFill}>
+              <SpotBoard
+                spots={filteredSpots}
+                userLocation={userLocation}
+                bottomInset={tabBarHeight + 24}
+                refreshing={refreshing}
+                onRefresh={() => void handleManualRefresh()}
+                onOpenSpot={(spot) => {
+                  setActiveSpotId(spot.id);
+                  navigation.navigate("SpotDetail", { spot });
+                }}
+                emptyLabel={
+                  filters.savedOnly
+                    ? "No saved spots match these filters."
+                    : "No spots match your search right now."
+                }
+              />
+            </View>
+          ) : null}
         </View>
       )}
     </View>
@@ -1192,7 +1163,7 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.gabarito.medium,
     fontSize: 12,
   },
-  // ── Map / List segmented toggle ────────────────────────────────────────
+  // ── Map / Board segmented toggle───────────────────────────────────────
   // Ported directly from CommunityScreen's Communities/Events toggle so
   // both surfaces look + animate identically. Only addition is `flex: 1`
   // so the control fills the available toolbar space alongside the

@@ -222,10 +222,33 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
       return next;
     });
 
+  // The native map isn't always ready when we want to move it (right after
+  // the screen opens, or while it's unmounting between steps). Calling
+  // animateToRegion then makes RN log "dispatchCommand was called with a ref
+  // that isn't a native component". So we hold the move until onMapReady.
+  const mapReadyRef = useRef(false);
+  const pendingMoveRef = useRef<Coords | null>(null);
+
   const moveMap = useCallback((c: Coords) => {
     if (Platform.OS === "web") return;
-    mapRef.current?.animateToRegion({ ...c, ...MAP_DELTA }, 380);
+    if (!mapReadyRef.current || !mapRef.current) {
+      pendingMoveRef.current = c;
+      return;
+    }
+    mapRef.current.animateToRegion({ ...c, ...MAP_DELTA }, 380);
   }, []);
+
+  const handleMapReady = useCallback(() => {
+    mapReadyRef.current = true;
+    const queued = pendingMoveRef.current;
+    pendingMoveRef.current = null;
+    if (queued) mapRef.current?.animateToRegion({ ...queued, ...MAP_DELTA }, 380);
+  }, []);
+
+  // Step 0 is the only step with this map, so it remounts when you come back.
+  useEffect(() => {
+    if (step !== 0) mapReadyRef.current = false;
+  }, [step]);
 
   /** Drops the pin, fills the address, and suggests a name when it can. */
   const placePin = useCallback(
@@ -733,6 +756,7 @@ export default function SpotCreateFlowScreen({ route, navigation }: Props) {
             <View ref={mapCaptureRef} collapsable={false} style={StyleSheet.absoluteFill}>
             <MapView
               ref={mapRef}
+              onMapReady={handleMapReady}
               style={StyleSheet.absoluteFill}
               initialRegion={{ ...(startPin ?? FALLBACK), ...MAP_DELTA }}
               showsUserLocation
