@@ -18,7 +18,7 @@ import {
 
 const SPOTS_CACHE_KEY = "spots";
 
-export type SpotsViewMode = "map" | "list";
+export type SpotsViewMode = "map" | "board";
 
 export type StudySpot = {
   id: string;
@@ -80,7 +80,7 @@ export function SpotsProvider({ children }: { children: ReactNode }) {
   const [spotsError, setSpotsError] = useState<string | null>(null);
 
   const toggleViewMode = useCallback(() => {
-    setViewMode((m) => (m === "map" ? "list" : "map"));
+    setViewMode((m) => (m === "map" ? "board" : "map"));
   }, []);
 
   const refetchSpots = useCallback(async () => {
