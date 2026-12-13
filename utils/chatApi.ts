@@ -1,4 +1,5 @@
 import { API_BASE_URL } from "../constants/Api";
+import { filePart } from "./formDataFile";
 
 export const CHAT_API_BASE = `${API_BASE_URL}/api/v1/chat`;
 
@@ -29,8 +30,14 @@ export type ChatMessage = {
   body: string;
   created_at: string;
   sender?: ChatMessageSender | null;
+  /** Signed links for photos in this message (from the server). */
+  images?: ChatMessageImage[];
+  /** True while a photo we just sent is still uploading. */
+  pending?: boolean;
   [key: string]: unknown;
 };
+
+export type ChatMessageImage = { path: string; url: string | null };
 
 function authHeaders(token: string): HeadersInit {
   return {
@@ -99,6 +106,14 @@ export function parseChatMessage(raw: unknown): ChatMessage | null {
     typeof o.created_at === "string" ? o.created_at.trim() : "";
   if (!id || !conversation_id || !sender_id || !created_at) return null;
   const senderRaw = o.sender;
+  const images = Array.isArray(o.images)
+    ? (o.images as unknown[])
+        .filter((i): i is Record<string, unknown> => !!i && typeof i === "object")
+        .map((i) => ({
+          path: typeof i.path === "string" ? i.path : "",
+          url: typeof i.url === "string" ? i.url : null,
+        }))
+    : undefined;
   return {
     ...o,
     id,
@@ -106,6 +121,7 @@ export function parseChatMessage(raw: unknown): ChatMessage | null {
     sender_id,
     body,
     created_at,
+    images,
     sender:
       senderRaw && typeof senderRaw === "object"
         ? parseOtherUser(senderRaw)
@@ -321,4 +337,38 @@ export function isConversationUnread(c: ChatConversation): boolean {
   const tRead = new Date(readAt).getTime();
   if (!Number.isFinite(tMsg) || !Number.isFinite(tRead)) return true;
   return tMsg > tRead;
+}
+
+/** Uploads a chat photo and returns its storage path for an `[[image:…]]` token. */
+export async function uploadChatImage(
+  token: string,
+  conversationId: string,
+  asset: { uri: string; mimeType?: string | null; fileName?: string | null },
+): Promise<string> {
+  const rawName =
+    asset.fileName?.trim() || asset.uri.split("/").pop()?.split("?")[0] || "photo.jpg";
+  const ext = rawName.includes(".") ? rawName.split(".").pop()?.toLowerCase() : "";
+  const type =
+    asset.mimeType?.trim() ||
+    (ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg");
+  const name = rawName.includes(".") ? rawName : `${rawName}.jpg`;
+
+  const form = new FormData();
+  form.append("image", filePart({ uri: asset.uri, type, name }));
+
+  const res = await fetch(
+    `${CHAT_API_BASE}/conversations/${encodeURIComponent(conversationId)}/images`,
+    {
+      method: "POST",
+      headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+      body: form,
+    },
+  );
+  const json: unknown = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(apiError(json, `Could not upload photo (${res.status})`));
+  }
+  const path = json && typeof json === "object" ? (json as { path?: unknown }).path : null;
+  if (typeof path !== "string" || !path) throw new Error("Invalid upload response.");
+  return path;
 }

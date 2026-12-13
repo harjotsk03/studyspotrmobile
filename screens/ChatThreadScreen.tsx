@@ -14,12 +14,17 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  Modal,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useFocusEffect } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ArrowLeft, Send, X } from "lucide-react-native";
+import { ArrowLeft, Camera, Image as ImageIcon, Send, X } from "lucide-react-native";
+import * as ImagePicker from "expo-image-picker";
+import { Image as ExpoImage } from "expo-image";
+import ChatPhoto from "../components/ChatPhoto";
+import { encodeImageToken, extractImagesFromBody } from "../utils/chatImages";
 import { getUserAvatarColor, getUserInitials } from "../utils/avatar";
 import SwipeableMessageRow from "../components/SwipeableMessageRow";
 import SharedAttachmentPreview from "../components/SharedAttachmentPreview";
@@ -38,6 +43,7 @@ import {
   mergeMessagesDedupeNewestFirst,
   parseChatMessage,
   sendChatMessage,
+  uploadChatImage,
   type ChatMessage,
 } from "../utils/chatApi";
 import {
@@ -254,7 +260,7 @@ export default function ChatThreadScreen({ navigation, route }: Props) {
   /** Persist whatever we've got on screen (capped) for the next visit. */
   useEffect(() => {
     if (!cacheKey || !hydrated) return;
-    const slice = messages.slice(0, THREAD_CACHE_LIMIT);
+    const slice = messages.filter((m) => !m.pending).slice(0, THREAD_CACHE_LIMIT);
     AsyncStorage.setItem(cacheKey, JSON.stringify(slice)).catch(() => {
       /* best-effort write */
     });
@@ -419,9 +425,75 @@ export default function ChatThreadScreen({ navigation, route }: Props) {
     }
   }, [token, conversationId, draft, sendBusy, attachedShare, replyTo]);
 
+  // ── Photos ──────────────────────────────────────────────────────────────
+  // Picking a photo sends it straight away (like Instagram). It shows in the
+  // thread at once with a spinner while it uploads, then swaps for the real one.
+  const [viewerUrl, setViewerUrl] = useState<string | null>(null);
+
+  const sendPhoto = useCallback(
+    async (source: "camera" | "library") => {
+      if (!token || !myId) return;
+      const perm =
+        source === "camera"
+          ? await ImagePicker.requestCameraPermissionsAsync()
+          : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert(
+          source === "camera" ? "Camera is off" : "Photos are off",
+          "Allow access in Settings to send photos.",
+        );
+        return;
+      }
+      const options: ImagePicker.ImagePickerOptions = {
+        mediaTypes: ["images"],
+        quality: 0.75,
+      };
+      const result =
+        source === "camera"
+          ? await ImagePicker.launchCameraAsync(options)
+          : await ImagePicker.launchImageLibraryAsync(options);
+      const asset = result.canceled ? null : result.assets?.[0];
+      if (!asset) return;
+
+      const tempId = `local-${Date.now()}`;
+      const reply = replyTo;
+      setReplyTo(null);
+      setMessages((prev) =>
+        mergeMessagesDedupeNewestFirst(prev, [
+          {
+            id: tempId,
+            conversation_id: conversationId,
+            sender_id: myId,
+            body: "",
+            created_at: new Date().toISOString(),
+            images: [{ path: "", url: asset.uri }],
+            pending: true,
+          },
+        ]),
+      );
+
+      try {
+        const path = await uploadChatImage(token, conversationId, asset);
+        const body = reply
+          ? `${encodeReplyToken(reply)}\n${encodeImageToken(path)}`
+          : encodeImageToken(path);
+        const msg = await sendChatMessage(token, conversationId, body);
+        setMessages((prev) =>
+          mergeMessagesDedupeNewestFirst(prev.filter((m) => m.id !== tempId), [msg]),
+        );
+      } catch (e) {
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        Alert.alert("Couldn't send photo", e instanceof Error ? e.message : "Try again in a moment.");
+      }
+    },
+    [token, myId, conversationId, replyTo],
+  );
+
   const renderMessage = ({ item }: { item: ChatMessage }) => {
     const mine = Boolean(myId && item.sender_id === myId);
-    const { reply, rest } = extractReplyFromBody(item.body);
+    const { reply, rest: restWithImages } = extractReplyFromBody(item.body);
+    const { text: rest } = extractImagesFromBody(restWithImages);
+    const images = item.images ?? [];
     const { ref, text } = extractShareFromBody(rest);
     const trimmedText = text.trim();
     const hasText = trimmedText.length > 0;
@@ -434,7 +506,13 @@ export default function ChatThreadScreen({ navigation, route }: Props) {
     //   - Share only: just the preview card with a small time line beneath.
 
     const startReply = () => {
-      const snippet = hasText ? trimmedText : ref ? `Shared ${ref.kind}` : rest;
+      const snippet = hasText
+        ? trimmedText
+        : images.length
+          ? images.length === 1 ? "Photo" : `${images.length} photos`
+          : ref
+            ? `Shared ${ref.kind}`
+            : rest;
       setReplyTo({
         name: mine ? "yourself" : chatPeerDisplayName(peer) || "them",
         text: snippet,
@@ -475,7 +553,17 @@ export default function ChatThreadScreen({ navigation, route }: Props) {
             </View>
           ) : null}
 
-          {hasText || !ref ? (
+          {images.map((img, i) => (
+            <ChatPhoto
+              key={`${img.path || "local"}-${i}`}
+              url={img.url}
+              mine={mine}
+              pending={item.pending}
+              onPress={setViewerUrl}
+            />
+          ))}
+
+          {hasText || (!ref && images.length === 0) ? (
             <View
               style={[
                 styles.bubble,
@@ -654,6 +742,16 @@ export default function ChatThreadScreen({ navigation, route }: Props) {
           ]}
         >
           <View style={styles.inputPill}>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => void sendPhoto("camera")}
+              disabled={!token}
+              style={styles.cameraBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Take a photo"
+            >
+              <Camera size={18} color="#fff" strokeWidth={2.2} />
+            </TouchableOpacity>
             <TextInput
               ref={inputRef}
               style={styles.input}
@@ -679,7 +777,19 @@ export default function ChatThreadScreen({ navigation, route }: Props) {
                   <Send size={18} color="#fff" strokeWidth={2.2} />
                 )}
               </TouchableOpacity>
-            ) : null}
+            ) : (
+              <TouchableOpacity
+                activeOpacity={0.7}
+                onPress={() => void sendPhoto("library")}
+                disabled={!token}
+                style={styles.galleryBtn}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Choose a photo"
+              >
+                <ImageIcon size={22} color={Colors.dark} strokeWidth={1.9} />
+              </TouchableOpacity>
+            )}
           </View>
         </View>
       </View>
@@ -693,6 +803,29 @@ export default function ChatThreadScreen({ navigation, route }: Props) {
         as the default — the standalone / community RSVP endpoints enforce
         membership server-side, so the worst case is a clear error rather
         than a wrong UI affordance. */}
+    <Modal
+      visible={viewerUrl !== null}
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      onRequestClose={() => setViewerUrl(null)}
+    >
+      <Pressable style={styles.viewerBackdrop} onPress={() => setViewerUrl(null)}>
+        {viewerUrl ? (
+          <ExpoImage source={{ uri: viewerUrl }} style={styles.viewerImage} contentFit="contain" />
+        ) : null}
+        <TouchableOpacity
+          onPress={() => setViewerUrl(null)}
+          style={[styles.viewerClose, { top: insets.top + 12 }]}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="Close photo"
+        >
+          <X size={20} color={Colors.dark} strokeWidth={2.4} />
+        </TouchableOpacity>
+      </Pressable>
+    </Modal>
+
     <EventDetailDrawer
       visible={openEventDrawer !== null}
       onClose={handleCloseSharedEvent}
@@ -924,7 +1057,7 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: "#dcdcdc",
-    paddingLeft: 6,
+    paddingLeft: 5,
     paddingRight: 5,
     paddingVertical: 5,
     shadowColor: "#000",
@@ -984,6 +1117,40 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.primary,
     alignItems: "center",
     justifyContent: "center",
+  },
+  cameraBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: Colors.primary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  galleryBtn: {
+    width: 34,
+    height: 34,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  viewerBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(10,10,10,0.94)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  viewerImage: {
+    width: "100%",
+    height: "80%",
+  },
+  viewerClose: {
+    position: "absolute",
+    right: 16,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255,255,255,0.92)",
   },
   sendBtnDisabled: {
     opacity: 0.45,

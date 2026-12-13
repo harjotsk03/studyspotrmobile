@@ -571,3 +571,35 @@ export async function deleteSpotJson(payload: {
     throw new Error(apiError(json, `Could not delete spot (${res.status})`));
   }
 }
+
+/**
+ * Adds a cover photo to a spot whose photo is missing or broken. Anyone signed
+ * in can do this; the owner can also replace theirs. Returns the updated spot.
+ */
+export async function addSpotPhoto(
+  token: string,
+  spotId: string,
+  asset: { uri: string; mimeType?: string | null; fileName?: string | null },
+): Promise<StudySpot> {
+  const rawName =
+    asset.fileName?.trim() || asset.uri.split("/").pop()?.split("?")[0] || "spot.jpg";
+  const ext = rawName.includes(".") ? rawName.split(".").pop()?.toLowerCase() : "";
+  const type =
+    asset.mimeType?.trim() ||
+    (ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg");
+  const name = rawName.includes(".") ? rawName : `${rawName}.jpg`;
+
+  const form = new FormData();
+  form.append("image", filePart({ uri: asset.uri, type, name }));
+
+  const res = await fetch(`${SPOTS_API_BASE}/addSpotPhoto/${encodeURIComponent(spotId)}`, {
+    method: "POST",
+    headers: withAuth({ Accept: "application/json" }, token),
+    body: form,
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(apiError(json, `Could not add photo (${res.status})`));
+  }
+  return json as StudySpot;
+}

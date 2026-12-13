@@ -36,6 +36,7 @@ import { fetchSpotById } from "../utils/spotsApi";
 import { toNumber } from "../utils/toNumber";
 import type { CommunityData } from "../screens/CommunityDetailScreen";
 import type { CommunityEvent } from "../screens/EventDetailDrawer";
+import { spotCoverUrl } from "../utils/spotCover";
 
 /** ───────────────────────────────────────────────────────────────────────
  * In-memory cache + de-duped in-flight requests.
@@ -555,10 +556,8 @@ export default function SharedAttachmentPreview({
     const descExcerpt =
       desc.length > 140 ? `${desc.slice(0, 137).trim()}…` : desc;
     const rating = toNumber(spot.rating);
-    const img =
-      typeof spot.image_url === "string" && spot.image_url.trim()
-        ? encodeURI(spot.image_url.trim())
-        : "";
+    const cover = spotCoverUrl(spot);
+    const img = cover ? encodeURI(cover) : "";
     const address =
       typeof spot.address === "string" && spot.address.trim()
         ? spot.address.trim()
