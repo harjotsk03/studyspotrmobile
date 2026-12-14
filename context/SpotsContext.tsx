@@ -74,7 +74,7 @@ export function SpotsProvider({ children }: { children: ReactNode }) {
   const userId = profile?.userProfile?.id ?? "anon";
   const [spotsHydrated, setSpotsHydrated] = useState(false);
   const spotsRef = useRef<StudySpot[]>([]);
-  const [viewMode, setViewMode] = useState<SpotsViewMode>("map");
+  const [viewMode, setViewMode] = useState<SpotsViewMode>("board");
   const [spots, setSpots] = useState<StudySpot[]>([]);
   const [spotsLoading, setSpotsLoading] = useState(false);
   const [spotsError, setSpotsError] = useState<string | null>(null);

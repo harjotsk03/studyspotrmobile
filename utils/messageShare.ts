@@ -1,3 +1,4 @@
+import { describeImagesInBody } from "./chatImages";
 /**
  * Tiny on-the-wire format for embedding a "shared resource" inside the body
  * of a chat message. We use a single bracketed token the sender appends to
@@ -126,8 +127,9 @@ export function summarizeSharedAttachment(ref: SharedAttachmentRef): string {
  *
  * Used by the messages list and any other surface that surfaces raw message
  * bodies — we never want users to see the raw bracket syntax. */
-export function describeBodyForPreview(body: string): string {
-  if (typeof body !== "string" || !body) return body ?? "";
+export function describeBodyForPreview(rawBody: string): string {
+  if (typeof rawBody !== "string" || !rawBody) return rawBody ?? "";
+  const body = describeImagesInBody(rawBody);
   if (!SHARE_TOKEN_RE.test(body)) return body;
 
   // Find every token, swap it for its summary, then tidy whitespace.

@@ -23,6 +23,9 @@ import {
 import MapView, { Marker, type Region } from "react-native-maps";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import SpotBoard from "../components/SpotBoard";
+import ShareToFriendsSheet from "../components/ShareToFriendsSheet";
+import SpotReviewComposerModal from "../components/SpotReviewComposerModal";
+import type { NavigationProp, ParamListBase } from "@react-navigation/native";
 import SpotCard from "../components/SpotCard";
 import SpotFiltersModal, {
   DEFAULT_SPOT_FILTERS,
@@ -143,7 +146,21 @@ export default function SpotsScreen() {
   const previousSearchValue = useRef("");
   const navigation =
     useNavigation<NativeStackNavigationProp<SpotsStackParamList>>();
-  const { token } = useAuth();
+  const { token, profile } = useAuth();
+  const currentUser = profile?.userProfile ?? null;
+  // Quick-view actions from the board: send a spot to a friend, or review it.
+  const [shareSpot, setShareSpot] = useState<StudySpot | null>(null);
+  const [reviewSpot, setReviewSpot] = useState<StudySpot | null>(null);
+  const handleReviewFromBoard = useCallback(
+    (spot: StudySpot) => {
+      if (!token || !currentUser?.id) {
+        Alert.alert("Sign in", "Sign in to write a review.");
+        return;
+      }
+      setReviewSpot(spot);
+    },
+    [currentUser?.id, token],
+  );
 
   // Create-a-spot entry points (A/B test version B): a clear "Add spot"
   // button, and long-press anywhere on the map to start a spot right there.
@@ -193,7 +210,7 @@ export default function SpotsScreen() {
 
   // Same slider model as CommunityScreen: 0 = map, 1 = board.
   // JS driver because text color interpolation is JS-only.
-  const tabAnim = useRef(new Animated.Value(0)).current;
+  const tabAnim = useRef(new Animated.Value(viewMode === "board" ? 1 : 0)).current;
   const [tabSwitchInnerWidth, setTabSwitchInnerWidth] = useState(0);
 
   const refreshSavedSpotIds = useCallback(async () => {
@@ -984,6 +1001,28 @@ export default function SpotsScreen() {
         </View>
       ) : null}
 
+      <ShareToFriendsSheet
+        visible={shareSpot !== null}
+        attachment={shareSpot ? { kind: "spot", spot: shareSpot } : null}
+        token={token ?? null}
+        navigation={navigation as unknown as NavigationProp<ParamListBase>}
+        onClose={() => setShareSpot(null)}
+      />
+
+      {reviewSpot ? (
+        <SpotReviewComposerModal
+          visible
+          mode="create"
+          spotId={reviewSpot.id}
+          spotName={getSpotTitle(reviewSpot)}
+          currentUser={currentUser}
+          onClose={() => setReviewSpot(null)}
+          onSuccess={async () => {
+            await refetchSpots();
+          }}
+        />
+      ) : null}
+
       <SpotFiltersModal
         visible={filtersOpen}
         value={filters}
@@ -1065,6 +1104,8 @@ export default function SpotsScreen() {
                   setActiveSpotId(spot.id);
                   navigation.navigate("SpotDetail", { spot });
                 }}
+                onShareSpot={setShareSpot}
+                onReviewSpot={handleReviewFromBoard}
                 emptyLabel={
                   filters.savedOnly
                     ? "No saved spots match these filters."

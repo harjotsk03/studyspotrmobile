@@ -49,6 +49,7 @@ import {
   spotReviewSpotLabel,
   type SpotReview,
 } from "../utils/spotsApi";
+import { spotCoverUrl } from "../utils/spotCover";
 type ProfileListRow = FeedPost | StudySpot | SpotReview;
 
 type OwnListRow =
@@ -570,9 +571,9 @@ export default function ProfileScreen() {
       activeOpacity={0.85}
       onPress={() => openSpot(item)}
     >
-      {typeof item.image_url === "string" && item.image_url.trim() ? (
+      {spotCoverUrl(item) ? (
         <Image
-          source={{ uri: encodeURI(item.image_url.trim()) }}
+          source={{ uri: encodeURI(spotCoverUrl(item) as string) }}
           style={styles.spotThumb}
         />
       ) : (

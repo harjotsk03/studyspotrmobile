@@ -73,6 +73,7 @@ import ActionOptionsSheet, {
 } from "../components/ActionOptionsSheet";
 import Button from "../components/Button";
 import ReportConfirmModal from "../components/ReportConfirmModal";
+import { spotCoverUrl } from "../utils/spotCover";
 
 type ProfileListRow = FeedPost | StudySpot | SpotReview;
 
@@ -873,9 +874,9 @@ export default function PublicProfileScreen({ navigation, route }: Props) {
       activeOpacity={0.85}
       onPress={() => openSpot(item)}
     >
-      {typeof item.image_url === "string" && item.image_url.trim() ? (
+      {spotCoverUrl(item) ? (
         <Image
-          source={{ uri: encodeURI(item.image_url.trim()) }}
+          source={{ uri: encodeURI(spotCoverUrl(item) as string) }}
           style={styles.spotThumb}
         />
       ) : (

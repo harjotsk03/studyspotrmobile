@@ -43,7 +43,9 @@ import {
   Edit3,
   EllipsisVertical,
   Flag,
+  Camera,
   Image as ImageIcon,
+  ImagePlus,
   Lock,
   MapPin,
   MessageSquarePlus,
@@ -94,6 +96,7 @@ import {
   spotReviewPrimaryId,
   spotReviewUserProfilePhoto,
   spotReviewViewerUserId,
+  addSpotPhoto,
   type SpotReview,
 } from "../utils/spotsApi";
 import { getUserAvatarColor, getUserInitials } from "../utils/avatar";
@@ -104,6 +107,8 @@ import { getSpotDescription } from "../utils/getSpotDescription";
 import { getSpotTitle } from "../utils/getSpotTitle";
 import { isSpotAlwaysOpen } from "../utils/spotHours";
 import { toNumber } from "../utils/toNumber";
+import { spotCoverUrl } from "../utils/spotCover";
+import * as ImagePicker from "expo-image-picker";
 import type { RootStackParamList, SpotsStackParamList } from "../types/navigation";
 
 type Props =
@@ -325,6 +330,7 @@ function reviewAuthorDisplayName(r: SpotReview): string {
 function buildSpotGalleryItems(
   spot: StudySpot,
   reviews: SpotReview[],
+  coverBroken = false,
 ): SpotGalleryItem[] {
   const seen = new Set<string>();
   const out: SpotGalleryItem[] = [];
@@ -336,12 +342,13 @@ function buildSpotGalleryItems(
     out.push({ uri: n, ...meta });
   };
 
-  if (typeof spot.image_url === "string" && spot.image_url.trim()) {
+  const cover = coverBroken ? null : spotCoverUrl(spot);
+  if (cover) {
     const creator =
       typeof spot.created_by_name === "string" && spot.created_by_name.trim()
         ? spot.created_by_name.trim()
         : "StudySpotr member";
-    push(spot.image_url, {
+    push(cover, {
       contributorName: creator,
       roleLabel: "Listing photo",
       caption: listingCaptionFromSpot(spot),
@@ -443,10 +450,68 @@ export default function SpotDetailScreen({ route, navigation }: Props) {
     ],
   };
 
+  // A listing photo can be missing, point at the deleted S3 bucket, or just
+  // fail to load. In all three cases we ask the community to add one.
+  const [coverBroken, setCoverBroken] = useState(false);
+  const [addingPhoto, setAddingPhoto] = useState(false);
+  const coverMissing = coverBroken || !spotCoverUrl(spot);
+
   const galleryItems = useMemo(
-    () => buildSpotGalleryItems(spot, reviews),
-    [spot, reviews],
+    () => buildSpotGalleryItems(spot, reviews, coverBroken),
+    [spot, reviews, coverBroken],
   );
+
+  const uploadCoverPhoto = useCallback(
+    async (source: "camera" | "library") => {
+      if (!token || !user?.id) {
+        Alert.alert("Sign in", "Sign in to add a photo.");
+        return;
+      }
+      const perm =
+        source === "camera"
+          ? await ImagePicker.requestCameraPermissionsAsync()
+          : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert(
+          source === "camera" ? "Camera is off" : "Photos are off",
+          "Allow access in Settings to add a photo.",
+        );
+        return;
+      }
+      const options: ImagePicker.ImagePickerOptions = {
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.8,
+      };
+      const result =
+        source === "camera"
+          ? await ImagePicker.launchCameraAsync(options)
+          : await ImagePicker.launchImageLibraryAsync(options);
+      if (result.canceled || !result.assets?.[0]) return;
+
+      setAddingPhoto(true);
+      try {
+        const updated = await addSpotPhoto(token, spot.id, result.assets[0]);
+        setSpot((cur) => ({ ...cur, ...updated }));
+        setCoverBroken(false);
+        void refetchSpots();
+      } catch (e) {
+        Alert.alert("Couldn't add photo", e instanceof Error ? e.message : "Try again in a moment.");
+      } finally {
+        setAddingPhoto(false);
+      }
+    },
+    [refetchSpots, spot.id, token, user?.id],
+  );
+
+  const promptAddPhoto = useCallback(() => {
+    Alert.alert("Add a photo", "Show people what this spot looks like.", [
+      { text: "Take photo", onPress: () => void uploadCoverPhoto("camera") },
+      { text: "Choose from library", onPress: () => void uploadCoverPhoto("library") },
+      { text: "Cancel", style: "cancel" },
+    ]);
+  }, [uploadCoverPhoto]);
 
   const openSpotGalleryAt = useCallback(
     (index: number) => {
@@ -908,6 +973,9 @@ export default function SpotDetailScreen({ route, navigation }: Props) {
                       source={{ uri: item.uri }}
                       style={styles.heroSlideImage}
                       resizeMode="cover"
+                      onError={() => {
+                        if (item.roleLabel === "Listing photo") setCoverBroken(true);
+                      }}
                     />
                   </Pressable>
                 )}
@@ -944,10 +1012,33 @@ export default function SpotDetailScreen({ route, navigation }: Props) {
                 heroParallaxStyle,
               ]}
             >
-              <Text style={styles.heroInitial}>
-                {title.charAt(0).toUpperCase()}
-              </Text>
-              {heroScrim}
+              <LinearGradient
+                colors={["#EAF2FB", "#D3E4F6"]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+              <Pressable
+                onPress={promptAddPhoto}
+                disabled={addingPhoto}
+                style={styles.heroAddPhoto}
+                accessibilityRole="button"
+                accessibilityLabel="Add a photo of this spot"
+              >
+                <View style={styles.heroAddPhotoIcon}>
+                  {addingPhoto ? (
+                    <ActivityIndicator color={Colors.primary} />
+                  ) : (
+                    <ImagePlus size={26} color={Colors.primary} strokeWidth={2} />
+                  )}
+                </View>
+                <Text style={styles.heroAddPhotoTitle}>
+                  {addingPhoto ? "Adding your photo…" : "No photo yet"}
+                </Text>
+                {!addingPhoto ? (
+                  <Text style={styles.heroAddPhotoSub}>Tap to add the first one</Text>
+                ) : null}
+              </Pressable>
             </Animated.View>
           </View>
         )}
@@ -996,6 +1087,28 @@ export default function SpotDetailScreen({ route, navigation }: Props) {
           ) : null}
 
           <Text style={styles.name}>{title}</Text>
+
+          {coverMissing && galleryItems.length > 0 ? (
+            <Pressable
+              onPress={promptAddPhoto}
+              disabled={addingPhoto}
+              style={({ pressed }) => [styles.photoPrompt, pressed && { opacity: 0.85 }]}
+              accessibilityRole="button"
+            >
+              <View style={styles.photoPromptIcon}>
+                {addingPhoto ? (
+                  <ActivityIndicator size="small" color={Colors.primary} />
+                ) : (
+                  <Camera size={18} color={Colors.primary} strokeWidth={2.2} />
+                )}
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.photoPromptTitle}>This spot needs a cover photo</Text>
+                <Text style={styles.photoPromptSub}>Snap one next time you're here.</Text>
+              </View>
+              <ChevronRight size={18} color={Colors.primary} />
+            </Pressable>
+          ) : null}
 
           {isPrivate ? (
             <View style={styles.accessChip}>
@@ -1597,7 +1710,64 @@ const styles = StyleSheet.create({
   heroFallback: {
     height: HERO_HEIGHT,
     overflow: "hidden",
-    backgroundColor: Colors.accent,
+    backgroundColor: "#EAF2FB",
+  },
+  heroAddPhoto: {
+    alignItems: "center",
+    gap: 6,
+    // Clears the sheet that overlaps the bottom of the hero.
+    marginBottom: 10,
+  },
+  heroAddPhotoIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#ffffff",
+    marginBottom: 4,
+    shadowColor: Colors.primary,
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+  },
+  heroAddPhotoTitle: {
+    fontFamily: Fonts.gabarito.semiBold,
+    fontSize: 17,
+    color: Colors.dark,
+  },
+  heroAddPhotoSub: {
+    fontFamily: Fonts.instrument.regular,
+    fontSize: 13.5,
+    color: Colors.primary,
+  },
+  photoPrompt: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: "#EEF4FB",
+  },
+  photoPromptIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#ffffff",
+  },
+  photoPromptTitle: {
+    fontFamily: Fonts.gabarito.semiBold,
+    fontSize: 14.5,
+    color: Colors.dark,
+  },
+  photoPromptSub: {
+    fontFamily: Fonts.instrument.regular,
+    fontSize: 12.5,
+    color: "#5F6B7A",
+    marginTop: 1,
   },
   heroInitial: {
     fontFamily: Fonts.gabarito.bold,

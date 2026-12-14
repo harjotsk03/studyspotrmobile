@@ -5,6 +5,7 @@ import { Fonts } from "../constants/Fonts";
 import type { StudySpot } from "../context/SpotsContext";
 import { getSpotTitle } from "../utils/getSpotTitle";
 import { toNumber } from "../utils/toNumber";
+import { spotCoverUrl } from "../utils/spotCover";
 
 type SpotCardProps = {
   spot: StudySpot;
@@ -94,9 +95,9 @@ export default function SpotCard({
   return (
     <Pressable style={containerStyle} onPress={onPress}>
       <View style={compact ? styles.heroCompact : styles.heroFull}>
-        {spot.image_url ? (
+        {spotCoverUrl(spot) ? (
           <Image
-            source={{ uri: spot.image_url }}
+            source={{ uri: spotCoverUrl(spot) as string }}
             style={StyleSheet.absoluteFill}
             resizeMode="cover"
           />
