@@ -1,0 +1,8 @@
+# Version 1 entertainment-score weights. A missing component is dropped and the rest are renormalised.
+match:
+  chances: 0.25
+  end_to_end: 0.20
+  drama: 0.25
+  tension: 0.15
+  goals: 0.10
+  edge: 0.05

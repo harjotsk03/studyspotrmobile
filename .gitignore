@@ -40,3 +40,11 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# football-lens local data and secrets
+football-lens/.env
+football-lens/.venv/
+football-lens/data/raw/*
+!football-lens/data/raw/.gitkeep
+football-lens/data/warehouse.duckdb
+

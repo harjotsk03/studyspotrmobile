@@ -1,0 +1,41 @@
+[project]
+name = "football-lens"
+version = "0.1.0"
+description = "Opponent reports and entertainment scores from stored football match data."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "duckdb",
+    "httpx",
+    "mplsoccer",
+    "pandas",
+    "pydantic",
+    "pyyaml",
+    "scikit-learn",
+    "streamlit",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lens"]
+
+[tool.hatch.build.targets.wheel.sources]
+"src/lens" = "lens"
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+src = ["src", "tests"]
+line-length = 100
+target-version = "py311"
