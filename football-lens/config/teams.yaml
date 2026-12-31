@@ -1,0 +1,12 @@
+# Canonical IDs are not assigned yet. Source IDs below were read from a saved StatsBomb response.
+# An unmatched name must fail loudly once mapping is implemented. Do not add guessed aliases.
+canonical: []
+sources:
+  statsbomb:
+    teams:
+      - source_id: 39
+        source_name: Manchester United
+        observed_in: data/matches/2/27.json
+      - source_id: 59
+        source_name: Aston Villa
+        observed_in: data/matches/2/27.json
